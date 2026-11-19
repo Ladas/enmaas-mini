@@ -5,10 +5,10 @@ import contextlib
 import fcntl
 import stat
 import tempfile
-import re
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -67,6 +67,11 @@ def qualify(lab,args,parser):
                               stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=15)
     if existing.returncode != 1:
         parser.error('Cannot establish a fresh pod; existing pods are never reset')
+    for name in ('db','perses','prometheus','loki','tempo'):
+        volume = subprocess.run(['podman','volume','exists',lab.POD+'-'+name],
+                                stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+        if volume.returncode != 1:
+            parser.error('Cannot establish fresh volumes; retained data is never reused or deleted')
     env = dict(os.environ)
     env.setdefault('NODE_PATH', str(ROOT/'tests/pricetag/browser/node_modules'))
     env['NODE_EXTRA_CA_CERTS'] = str(lab.STATE/'ca.pem')
