@@ -74,6 +74,16 @@ nav:
           - Bootc image deployment: bootc/VLLM.md
       - Remote gateway with PriceTag:
           - Guided installation: docs/quickstarts/remote-gateway-pricetag/README.md
+          - Deployment choices: docs/quickstarts/remote-gateway-pricetag/deployment-options.md
+          - External services: docs/quickstarts/remote-gateway-pricetag/full-deployment.md
+          - Non-interactive installation: docs/quickstarts/remote-gateway-pricetag/headless.md
+          - OIDC and supplied TLS: docs/quickstarts/remote-gateway-pricetag/external-auth.md
+          - Workload sizing: docs/quickstarts/remote-gateway-pricetag/sizing.md
+          - Mock-to-real provider replacement: docs/testing/external-services/providers.md
+          - Test users and identity lifecycle: docs/testing/external-services/keycloak-users.md
+          - External-service topology: docs/testing/external-services/topology.md
+          - Test certificate bundles: docs/testing/external-services/certificates.md
+          - Deployment security acceptance: docs/testing/external-services/security-acceptance.md
           - Architecture and OpenShift comparison: docs/quickstarts/remote-gateway-pricetag/architecture.md
           - Manual installation: docs/quickstarts/remote-gateway-pricetag/manual.md
           - External PostgreSQL databases: docs/quickstarts/remote-gateway-pricetag/external-database.md
@@ -111,6 +121,8 @@ nav:
       - Benchmark reports: docs/testing/external-services/report.md
       - Storage and retention: docs/testing/external-services/storage.md
       - Local stack qualification: docs/testing/external-services/local-podman.md
+      - Terraform testing walkthrough: docs/testing/terraform/testing-story.md
+      - Terraform infrastructure: docs/testing/terraform/README.md
       - AWS infrastructure: docs/testing/external-services/aws.md
       - Dedicated network and hosts: docs/testing/external-services/infrastructure.md
       - Scoped AWS operator access: docs/testing/external-services/operator-access.md
