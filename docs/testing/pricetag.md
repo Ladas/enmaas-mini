@@ -53,22 +53,25 @@ see the [quickstart architecture](../quickstarts/remote-gateway-pricetag/archite
 
 Only TCP 8443 is published publicly. The MaaS API binds to a host loopback
 port for SSH administration and trusts identity headers from any peer that can
-reach it: host loopback plus the fixed addresses of MaaS's own published-port
-path, Praxis, and PriceTag's MaaS key validator. The pinned `enmaas-api` image
-does not enforce source CIDRs itself, so the private network topology is the
-trust boundary: startup assigns the three service containers fixed `/32`
-addresses on `pricetag-private` and excludes unrelated containers from the
-selection. PostgreSQL has no host port. PriceTag also publishes port 18087 on host loopback
+reach it — host loopback and every container attached to `pricetag-private`.
+The pinned `enmaas-api` image does not enforce source CIDRs itself, so the
+private network topology is the trust boundary: startup assigns the three
+application containers fixed `/32` addresses on `pricetag-private` (PostgreSQL
+joins dynamically, and `start` runs short-lived migration and verification
+one-shots on a reserved address) and excludes unrelated containers from the
+address selection. PostgreSQL has no host port. PriceTag also publishes port 18087 on host loopback
 for SSH management; its admission/reporting endpoints have no public gateway route. PriceTag's M2M
 bearer check is enabled; Praxis reads its matching token from a Podman secret
 mounted only into its container. The performance mock uses a separate network.
 
-The host, Praxis and PriceTag are privileged peers: anyone with host access can
+The host, Praxis, PriceTag and any other container attached to
+`pricetag-private` are privileged peers: anyone with host access can
 call the loopback MaaS API with trusted identity headers, and any container on
-the private network can assert the configured admin group. Protect SSH
-and the host, and keep the private network limited to these services. This
-design excludes unrelated containers; isolating MaaS administration from a
-compromised gateway or metering service requires a separate authenticated
+the private network can assert the configured admin group. Network membership is
+an operator responsibility rather than an enforced guarantee — protect SSH and
+the host, and keep `pricetag-private` limited to this deployment's services.
+Isolating MaaS administration from a compromised gateway or metering service
+requires a separate authenticated
 admin boundary before broader use.
 
 The browser logs in with a MaaS key. PriceTag exchanges it for its existing
@@ -101,7 +104,7 @@ ledger and backups; define and test a retention policy before long-lived use.
   the installer runs its idempotent schema migration before startup. Published
   images are described in [image options](../quickstarts/remote-gateway-pricetag/images.md).
 - Praxis must contain ET `api_key_auth` and the reviewed external-metering
-  integration. The combined experimental image must be pinned by digest.
+  integration. The published `quay.io/redhat-et/praxis-ai` image must be pinned by digest.
 - The PriceTag image includes fork changes for scoped dashboards and management.
   Automatic session invalidation on key revocation and encrypted off-host
   backup/restore remain separate work.

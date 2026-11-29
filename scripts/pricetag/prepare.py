@@ -482,11 +482,12 @@ def main():
     # trusted to speak the identity headers. The private network is the
     # boundary: it belongs to this deployment's service account (whose
     # members can read maas.env directly, so a compromised peer
-    # presupposes that compromise), nothing else attaches to it, and the
-    # key-management API is reachable only there and on the host loopback
-    # (PublishPort=127.0.0.1:18086) — the gateway's 8443 is the sole
-    # externally exposed listener, so untrusted networks and public
-    # routes cannot reach it.
+    # presupposes that compromise), the deployment attaches nothing else
+    # to it (keeping unrelated containers off the network is an operator
+    # responsibility), and the key-management API is reachable only there
+    # and on the host loopback (PublishPort=127.0.0.1:18086) — the
+    # gateway's 8443 is the sole externally exposed listener, so untrusted
+    # networks and public routes cannot reach it.
     # Admin-group policy likewise moved off the MaaS: enmaas-api stores the
     # X-MaaS-Group values pass-through (it only requires key creation to
     # carry at least one group), and the metering — configured above with

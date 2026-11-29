@@ -193,7 +193,8 @@ OTLP export is disabled (the experimental image enabled `otel`).
 
 Validated for the published-image switch (`redhat-et/praxis-ai` rev `548f61cc`
 plus `redhat-et/enmaas-api` rev `aea9c56`, source-built metering `e4ba826`)
-on a fresh AWS RHEL 9 host (2026-11-26):
+on fresh AWS RHEL 9 hosts (2026-11-26; re-validated 2026-11-28 after the
+bulk-revoke re-pin):
 
 - Anonymous pull of both public pins; revision-label checks pass; the
   enmaas-api quadlet runs the generated `maas.env` and the installer's
@@ -243,9 +244,11 @@ offers no trusted-proxy restriction, so `pricetag-private` is the entire trust
 boundary. The previous Ladas image restricted those headers to the gateway
 and metering addresses via `MAAS_TRUSTED_PROXY_CIDRS` — exactly the two
 containers that hold the deployment secrets today — so the switch does not
-widen the internet-facing gateway's reach; the added peers (the PostgreSQL
-container and the one-shot migration) do not originate HTTP calls. A
-peer-restriction knob in enmaas-api would be needed to exclude them.
+widen the internet-facing gateway's reach; the deployment's added peers (the
+PostgreSQL container and the short-lived migration and verification one-shots)
+do not originate HTTP calls, and keeping unrelated containers off
+`pricetag-private` is an operator responsibility. A peer-restriction knob in
+enmaas-api would be needed to exclude them.
 
 ## Secrets
 

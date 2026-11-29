@@ -97,25 +97,38 @@ class InstallTest(unittest.TestCase):
     def test_start_migration_recovery_never_kills_a_running_migration(self):
         # Execute the actual recovery block against a recording podman stub:
         # an active long-running migration is never removed (the bound stops
-        # this start, not the container), a finished leftover is cleared, and
-        # an inspect failure stops the start loudly. No real containers.
+        # this start, not the container), a finished leftover is cleared, a
+        # --rm migration that exits and disappears mid-wait completes cleanly,
+        # and an inspect or podman failure stops the start loudly. No real containers.
         source = (ROOT / 'scripts/pricetag/start').read_text()
         block = source[source.index('if as_service podman container exists pricetag-migrate'):
                        source.index('network_json=')]
-        for mode in ('running', 'exited', 'inspect-fail'):
+        for mode in ('running', 'exited', 'finished', 'inspect-fail', 'exists-error'):
             with self.subTest(mode=mode), tempfile.TemporaryDirectory() as directory:
                 root = Path(directory)
                 log = root / 'log'
                 script = root / 'check.sh'
                 script.write_text(
                     'set -euo pipefail\n'
-                    'log="$1"; mode="$2"\n'
+                    'log="$1"; mode="$2"; polls_file="$3"\n'
+                    'printf 0 > "${polls_file}"\n'
                     'as_service() {\n'
                     '  shift\n'
+                    '  local polls\n'
+                    '  polls="$(<"${polls_file}")"\n'
                     '  case "$1 $2" in\n'
-                    '    "container exists") return 0 ;;\n'
+                    '    "container exists")\n'
+                    '      if [[ "${mode}" == finished && "${polls}" -gt 1 ]]; then return 1; fi\n'
+                    '      if [[ "${mode}" == exists-error && "${polls}" -gt 0 ]]; then return 125; fi\n'
+                    '      return 0 ;;\n'
                     '    "container inspect")\n'
-                    '      [[ "${mode}" == inspect-fail ]] && return 1\n'
+                    '      polls=$((polls + 1))\n'
+                    '      printf \'%s\' "${polls}" > "${polls_file}"\n'
+                    '      [[ "${mode}" == inspect-fail || "${mode}" == exists-error ]] && return 125\n'
+                    '      if [[ "${mode}" == finished ]]; then\n'
+                    '        [[ "${polls}" -eq 1 ]] && { echo true; return 0; }\n'
+                    '        return 125\n'
+                    '      fi\n'
                     '      [[ "${mode}" == running ]] && echo true || echo false\n'
                     '      return 0 ;;\n'
                     '    rm*) printf \'podman %s\\n\' "$*" >> "${log}"; return 0 ;;\n'
@@ -126,7 +139,7 @@ class InstallTest(unittest.TestCase):
                     'sleep() { :; }\n'
                     + block +
                     'printf \'COMPLETED\\n\' >> "${log}"\n')
-                result = subprocess.run(['bash', str(script), str(log), mode],
+                result = subprocess.run(['bash', str(script), str(log), mode, str(root / 'polls')],
                                         text=True, capture_output=True)
                 calls = log.read_text()
                 if mode == 'running':
@@ -137,7 +150,7 @@ class InstallTest(unittest.TestCase):
                     # migration: no removal of any kind may target it.
                     self.assertNotIn('podman rm', calls)
                     self.assertNotIn('COMPLETED', calls)
-                elif mode == 'exited':
+                elif mode in ('exited', 'finished'):
                     self.assertEqual(result.returncode, 0)
                     self.assertIn('podman rm pricetag-migrate\n', calls)
                     # The read-only verify leftover is cleared before the

@@ -311,7 +311,7 @@ def parse_args(argv=None):
         elif interactive and not args.yes:
             args.image_mode = choice('Application images:', {
                 'published': 'Use tested published images (recommended)',
-                'source': 'Build latest demo branches (compile on RHEL)'}, 'published')
+                'source': 'Build from the latest metering branch (compile on RHEL)'}, 'published')
         else:
             args.image_mode = 'published'
     for component in ('maas', 'metering'):
@@ -429,7 +429,9 @@ def acquire_images(args, arch):
             if workdir != '/srv/enmaas-api' or entrypoint not in ('', '[]'):
                 raise ValueError('MaaS image lacks the documented CMD-based migration layout '
                                  '(/srv/enmaas-api, no entrypoint): ' + image)
-            run(['podman', 'run', '--rm', '--network', 'none', '--workdir', '/srv/enmaas-api',
+            run(['podman', 'run', '--rm', '--pull=never', '--read-only', '--cap-drop', 'all',
+                 '--security-opt', 'no-new-privileges', '--network', 'none',
+                 '--workdir', '/srv/enmaas-api', '-e', 'PYTHONDONTWRITEBYTECODE=1',
                  image, 'python', '-c', 'import app.migrate'],
                 label='Verifying MaaS migration layout')
     return images
