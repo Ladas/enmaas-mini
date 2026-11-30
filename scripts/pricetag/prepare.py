@@ -480,14 +480,17 @@ def main():
     # the one-shot migration, not just the secret-holding gateway and
     # metering the Ladas image's MAAS_TRUSTED_PROXY_CIDRS admitted — is
     # trusted to speak the identity headers. The private network is the
-    # boundary: it belongs to this deployment's service account (whose
-    # members can read maas.env directly, so a compromised peer
-    # presupposes that compromise), the deployment attaches nothing else
-    # to it (keeping unrelated containers off the network is an operator
-    # responsibility), and the key-management API is reachable only there
-    # and on the host loopback (PublishPort=127.0.0.1:18086) — the
-    # gateway's 8443 is the sole externally exposed listener, so untrusted
-    # networks and public routes cannot reach it.
+    # boundary: it belongs to this deployment's service account and the
+    # deployment attaches nothing else to it (keeping unrelated
+    # containers off the network is an operator responsibility), and the
+    # key-management API is reachable only there and on the host loopback
+    # (PublishPort=127.0.0.1:18086) — the gateway's 8443 is the sole
+    # externally exposed listener, so untrusted networks and public
+    # routes cannot reach it. Static addresses do not authenticate peers:
+    # compromising any peer container on pricetag-private can forge
+    # identity headers against enmaas-api without compromising the host
+    # service account; stronger service-to-service authentication is
+    # separate hardening work.
     # Admin-group policy likewise moved off the MaaS: enmaas-api stores the
     # X-MaaS-Group values pass-through (it only requires key creation to
     # carry at least one group), and the metering — configured above with

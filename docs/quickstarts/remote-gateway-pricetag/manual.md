@@ -142,18 +142,20 @@ qualification.
 
 The three application containers hold fixed `/32` addresses on
 `pricetag-private` (PostgreSQL joins dynamically); unrelated containers are
-excluded from the address selection. MaaS identity headers
-(`X-MaaS-Username` and friends) are trusted from any peer on that private
-network, so the network itself is the trust boundary: it is unreachable
-from outside the host — the gateway's HTTPS listener is the only
-externally exposed service, and MaaS and the metering answer on host
-loopback only. Membership is an operator responsibility, not an enforced
+excluded from the address selection, though static addresses do not
+authenticate peers. MaaS identity headers (`X-MaaS-Username` and friends)
+are trusted from host loopback and from any peer on `pricetag-private`, so
+the private network itself is the trust boundary: it is unreachable from
+outside the host — the gateway's HTTPS listener is the only externally
+exposed service, and MaaS and the metering answer on host loopback only.
+Network membership is an operator responsibility, not an enforced
 guarantee: the deployment attaches only its own containers (PostgreSQL,
 MaaS, the PriceTag metering, the Praxis gateway and the short-lived
-migration and verification one-shots), and any container an operator
-attaches to `pricetag-private` may present any identity header — including
-the admin identity — which is equivalent to holding the deployment service
-account, the account that can already read the MaaS database URL.
+migration and verification one-shots), and any container attached to
+`pricetag-private` may present any identity header — including the admin
+identity. Compromising a peer container can therefore threaten this
+boundary without compromising the host service account; stronger
+service-to-service authentication is separate hardening work.
 
 </details>
 
