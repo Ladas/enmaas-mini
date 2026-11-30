@@ -6,15 +6,15 @@ account/key UI. All inference is synthetic; no real provider credentials are nee
 
 ## Install on a fresh benchmark host
 
-Run from the copied checkout on RHEL. The installer builds the pinned application
-sources, imports them and starts Quadlet services with synthetic model aliases.
+Run from the copied checkout on RHEL. The installer builds the pinned PriceTag
+metering source, pulls the digest-pinned published MaaS and Praxis images,
+imports them and starts Quadlet services with synthetic model aliases.
 No real provider credentials are accepted.
 
 ```sh
 read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
   --mode mock --demo-fixture --yes --image-mode source \
-  --maas-revision 6ac4c80ebc95f590e5f24593ac15bb80c7f9fa1d \
   --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7
 ```
 
