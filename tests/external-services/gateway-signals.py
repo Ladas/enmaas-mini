@@ -31,16 +31,37 @@ def relay_runtime_options():
             '--tmpfs', '/positions:rw,noexec,nosuid,size=16m,mode=1777']
 
 
-def main(praxis):
+def current_metrics(rows,service):
+    return ({row['metric'].get('cluster') for row in rows}=={'dashboard','metering'}
+            and all(row['metric'].get('replica')==service
+                    and float(row['value'][1])>=10 for row in rows))
+
+
+def relay_configuration(service):
     config=agent.configuration('10.0.0.20')
-    # Fixture services share one trusted namespace. Production uses private-IP
-    # routing between hosts; only the test destination and scrape address differ.
+    # Fixture peers share a trusted namespace. Stamp every scraper for this
+    # run, including Praxis (the Metering scraper does not emit its counters).
+    # Use the permitted replica label; arbitrary attributes are stripped by
+    # the receiving collector's production redaction policy.
     config['exporters']['otlphttp/remote']['endpoint']=lab.url('collector', '')
-    config['receivers']['prometheus']['config']['scrape_configs'][1]['static_configs'][0]['targets']=['127.0.0.1:9908']
-    config['service']['telemetry']={'metrics':{'level':'none'}} # receiving collector owns the fixture's 8888
+    scrapes=config['receivers']['prometheus']['config']['scrape_configs']
+    for scrape in scrapes:
+        target=scrape['static_configs'][0]
+        if scrape['job_name']=='pricetag-metering':target['targets']=['127.0.0.1:9908']
+        target.setdefault('labels',{})['replica']=service
+    config['service']['telemetry']={'metrics':{'level':'none'}}
+    return config
+
+
+def main(praxis):
+    service='enmaas-gateway-'+secrets.token_hex(6)
+    config=relay_configuration(service)
     lab.write(lab.STATE,'gateway-relay.yaml',yaml.safe_dump(config,sort_keys=False))
     for name,file in [('gateway-relay',lab.STATE/'gateway-relay.yaml'),('gateway-client',lab.STATE/'client.pem'),('gateway-client-key',lab.STATE/'client.key')]:
         sso.secret(name,file)
+    # Stop the previous exporter before a scrape can label its retained
+    # counters as belonging to this qualification run.
+    sso.run('rm','-f',lab.POD+'-gateway-sso')
     sso.run('run','--detach','--pod',lab.POD,'--name',lab.POD+'-gateway-relay','--label',lab.LABEL,
         *relay_runtime_options(),
         '--secret',lab.secret_name('gateway-relay')+',target=/lab/collector.yaml,mode=0444',
@@ -48,8 +69,6 @@ def main(praxis):
         '--secret',lab.secret_name('gateway-client')+',target=/lab/client.pem,mode=0444',
         '--secret',lab.secret_name('gateway-client-key')+',target=/lab/client.key,mode=0444',
         lab.IMAGES['collector'],'--config=/lab/collector.yaml')
-    sso.run('rm','-f',lab.POD+'-gateway-sso')
-    service='enmaas-gateway-'+secrets.token_hex(6)
     sso.start_gateway(praxis,telemetry=True,service_name=service)
     lab.wait_url(lab.url('gateway', '/login'))
     for _ in range(10):
@@ -57,16 +76,16 @@ def main(praxis):
         with urllib.request.urlopen(request,context=lab.context(),timeout=5) as response:
             assert response.status==200
         time.sleep(.2)
-    query='praxis_http_requests_total{cluster=~"dashboard|metering"}'
+    query='praxis_http_requests_total{cluster=~"dashboard|metering",replica="'+service+'"}'
     metric_url='http://localhost:9090/api/v1/query?'+urllib.parse.urlencode({'query':query})
     trace_url='http://localhost:3200/api/search?'+urllib.parse.urlencode({'tags':'service.name='+service,'limit':20})
     found={}
     for _ in range(40):
         metric=signals.query(metric_url)
-        traces=signals.query(trace_url)
+        traces=signals.query(trace_url) if 'traces' not in found else None
         if metric:
             rows=metric.get('data',{}).get('result',[])
-            if {row['metric'].get('cluster') for row in rows}=={'dashboard','metering'} and all(float(row['value'][1])>=10 for row in rows):
+            if current_metrics(rows,service):
                 found['metrics']=True
         if traces and traces.get('traces'):
             for trace in traces['traces']:
@@ -77,7 +96,7 @@ def main(praxis):
         if len(found)==2:break
         time.sleep(2)
     lab.write(lab.STATE,'gateway-signals-evidence.json',{'passed':len(found)==2,'received':sorted(found),
-        'traffic':'ten real gateway login GET requests','inference_accounting_qualified':False})
+        'qualification_run':service,'traffic':'ten real gateway login GET requests','inference_accounting_qualified':False})
     if len(found)!=2:raise RuntimeError('Real gateway signal missing: '+','.join(sorted({'metrics','traces'}-set(found))))
     print('PASS: real gateway metrics and traces arrived through the mTLS relay')
 

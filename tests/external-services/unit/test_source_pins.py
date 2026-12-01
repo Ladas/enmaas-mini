@@ -18,17 +18,17 @@ def literal_assignment(path, name):
 class SourcePins(unittest.TestCase):
     def test_local_runtime_builds_the_reviewed_oidc_fixture_candidates(self):
         workflow = (ROOT/'.github/workflows/local-stack.yml').read_text()
-        for component, source, constant in (
-                ('pricetag-metering', 'tests/external-services/services.py', 'OIDC_METERING_COMMIT'),
-                ('models-as-a-service', 'scripts/pricetag/install.py', 'MAAS_COMMIT')):
-            revision = literal_assignment(ROOT/source, constant)
-            pins = re.findall(r'https://github.com/Ladas/' + component + r'\.git ([0-9a-f]{40})', workflow)
-            self.assertEqual(pins, [revision])
-            if component == 'pricetag-metering':
-                guide = (ROOT/'docs/testing/external-services/local-podman.md').read_text()
-                for text in (workflow, guide):
-                    self.assertIn('--revision '+revision, text)
-                    self.assertIn('--tag localhost/pricetag-metering:upstream-'+revision[:7], text)
+        revision=literal_assignment(ROOT/'tests/external-services/services.py','OIDC_METERING_COMMIT')
+        pins=re.findall(r'https://github.com/Ladas/pricetag-metering\.git ([0-9a-f]{40})',workflow)
+        self.assertEqual(pins,[revision])
+        guide=(ROOT/'docs/testing/external-services/local-podman.md').read_text()
+        for text in (workflow,guide):
+            self.assertIn('--revision '+revision,text)
+            self.assertIn('--tag localhost/pricetag-metering:upstream-'+revision[:7],text)
+            self.assertIn('install.PUBLISHED_MAAS_IMAGE',text)
+            self.assertNotIn('build-maas',text)
+        self.assertIn('default=installer.PUBLISHED_MAAS_IMAGE',
+            (ROOT/'tests/external-services/local-qualification.py').read_text())
 
     def test_metering_ci_and_builder_match_installer_source_candidate(self):
         installer = literal_assignment(ROOT/'scripts/pricetag/install.py', 'SOURCE_METERING_COMMIT')

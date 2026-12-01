@@ -17,6 +17,7 @@ import local as lab
 sys.path.insert(0,str(lab.ROOT/'scripts/pricetag'))
 import prepare
 import oidc_config
+import install as installer
 
 
 def run(*args,input=None,timeout=None):
@@ -30,13 +31,29 @@ def secret(name,path):
 
 
 def maas_environment():
-    # One trusted fixture namespace. This is not a cross-host trust policy.
-    return {'MAAS_RUNTIME_MODE':'standalone','MAAS_SUBSCRIPTION_MODE':'standalone',
-        'ADDRESS':'127.0.0.1:8088','SECURE':'false',
-        'DB_CONNECTION_URL_FILE':'/run/secrets/maas-db-url',
-        'API_KEY_MAX_EXPIRATION_DAYS':'1','MAAS_ADMIN_GROUPS':'single-server-admin',
-        'MAAS_TRUSTED_PROXY_CIDRS':'127.0.0.1/32',
-        'METRICS_SECURE':'false','METRICS_ADDRESS':'127.0.0.1:9909'}
+    # All peers share a trusted test namespace; no key-service port is published.
+    return {'TENANT':'models-as-a-service',
+        'API_KEY_MAX_EXPIRATION_DAYS':'1','METRICS_ENABLED':'false',
+        'PYTHONDONTWRITEBYTECODE':'1'}
+
+
+def migrate_maas(image,db_secret):
+    run('run','--rm','--pod',lab.POD,'--label',lab.LABEL,'--read-only',
+        '--cap-drop','ALL','--security-opt','no-new-privileges','--user','1001:1001',
+        '--pids-limit','256','--memory','512m','--workdir','/srv/enmaas-api',
+        '--env','PYTHONDONTWRITEBYTECODE=1',
+        '--secret',db_secret+',type=env,target=DATABASE_URL',
+        image,'python','-m','app.migrate',timeout=300)
+
+
+def wait_maas(port):
+    for _ in range(60):
+        try:
+            run('exec',lab.POD+'-prometheus','wget','-qO-',
+                f'http://127.0.0.1:{port}/health',timeout=5)
+            return
+        except subprocess.CalledProcessError:time.sleep(1)
+    raise ValueError('Key service readiness failed')
 
 
 def run_mock_dependencies(maas, profiles=False):
@@ -45,8 +62,11 @@ def run_mock_dependencies(maas, profiles=False):
         '--pids-limit','256','--memory','512m','--tmpfs','/tmp:rw,noexec,nosuid,size=16m']
     env=[]
     for key,value in maas_environment().items():env.extend(['--env',key+'='+value])
+    migrate_maas(maas,lab.secret_name('gateway-maas-db'))
     run('run',*common,'--name',lab.POD+'-maas',*env,
-        '--secret',lab.secret_name('gateway-maas-db')+',target=/run/secrets/maas-db-url,mode=0444',maas)
+        '--secret',lab.secret_name('gateway-maas-db')+',type=env,target=DATABASE_URL',maas,
+        'python','-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8088')
+    wait_maas(8088)
     run('run',*common,'--name',lab.POD+'-provider',
         '--secret',lab.secret_name('gateway-provider')+',target=/fixtures/provider.py,mode=0444',
         '--secret',lab.secret_name('gateway-provider-start')+',target=/fixture-start.py,mode=0444',
@@ -60,7 +80,7 @@ def start(metering,praxis,maas=None,profiles=False):
         raise ValueError('Local lab ownership label differs')
     reviewed=[(metering,'2281e1a84bfc3b998e7db36bc01bae88130bfcdd'),
                            (praxis,'5667c4acecd0981ae5114cbbf2ee3dcccec9c248')]
-    if maas:reviewed.append((maas,'6ac4c80ebc95f590e5f24593ac15bb80c7f9fa1d'))
+    if maas:reviewed.append((maas,installer.MAAS_COMMIT))
     for image,revision in reviewed:
         info=json.loads(run('image','inspect',image))[0]
         if info.get('Labels',{}).get('org.opencontainers.image.revision')!=revision:

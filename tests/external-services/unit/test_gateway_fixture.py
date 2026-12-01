@@ -9,13 +9,22 @@ spec=importlib.util.spec_from_file_location('gateway_fixture',(Path(__file__).re
 fixture=importlib.util.module_from_spec(spec);spec.loader.exec_module(fixture)
 
 class GatewayFixture(unittest.TestCase):
-    def test_maas_environment_trusts_only_the_local_pod(self):
+    def test_maas_environment_matches_published_api_contract(self):
         env=fixture.maas_environment()
-        self.assertEqual(env['MAAS_TRUSTED_PROXY_CIDRS'],'127.0.0.1/32')
         self.assertEqual(env['API_KEY_MAX_EXPIRATION_DAYS'],'1')
-        self.assertEqual(env['DB_CONNECTION_URL_FILE'],'/run/secrets/maas-db-url')
-        self.assertEqual(env['METRICS_ADDRESS'],'127.0.0.1:9909')
-        self.assertEqual(env['ADDRESS'],'127.0.0.1:8088')
+        self.assertEqual(env['TENANT'],'models-as-a-service')
+        self.assertEqual(env['METRICS_ENABLED'],'false')
+        self.assertNotIn('MAAS_TRUSTED_PROXY_CIDRS',env)
+
+    def test_key_service_readiness_retries_but_never_ignores_failure(self):
+        import subprocess
+        failure=subprocess.CalledProcessError(1,['podman'])
+        with patch.object(fixture,'run',side_effect=[failure,b'ok']) as run,patch.object(fixture.time,'sleep'):
+            fixture.wait_maas(8088)
+            self.assertEqual(run.call_count,2)
+            self.assertIn('http://127.0.0.1:8088/health',run.call_args.args)
+        with patch.object(fixture,'run',side_effect=failure),patch.object(fixture.time,'sleep'):
+            with self.assertRaisesRegex(ValueError,'readiness'):fixture.wait_maas(8090)
 
     def test_reconciliation_requires_exact_events_and_token_totals(self):
         subject='lab-probe-'+'a'*32
@@ -53,14 +62,17 @@ class GatewayFixture(unittest.TestCase):
         calls=[]
         with patch.object(fixture,'run',side_effect=lambda *args,**kwargs:calls.append(args) or b''):
             fixture.run_mock_dependencies('reviewed-maas-image')
-        self.assertEqual(len(calls),2)
-        for args in calls:
+        self.assertEqual(len(calls),4)
+        for args in (args for args in calls if args[0]=='run'):
             self.assertIn('--pod',args)
             self.assertIn('--read-only',args)
             self.assertIn('--cap-drop',args)
             self.assertNotIn('--publish',args)
             self.assertNotIn('-p',args)
             self.assertNotIn('--volume',args)
-        self.assertIn('reviewed-maas-image',calls[0])
+        self.assertEqual(calls[0][-3:],('python','-m','app.migrate'))
+        self.assertIn('type=env,target=DATABASE_URL',','.join(calls[0]))
+        self.assertIn('reviewed-maas-image',calls[1])
+        self.assertEqual(calls[1][-4:],('--host','127.0.0.1','--port','8088'))
 
 if __name__=='__main__':unittest.main()

@@ -262,8 +262,6 @@ def parse_args(argv=None):
             p.error('real mode requires --provider openai and/or --provider external')
     if args.mock_profiles and (args.mode != 'mock' or args.demo_fixture):
         p.error('--mock-profiles requires --mode mock without --demo-fixture')
-    # Fresh benchmark installs use the same provider identities as real installs.
-    args.mock_profiles = args.mode == 'mock' and not args.demo_fixture
     if args.demo_fixture and args.mode != 'mock':
         p.error('--demo-fixture requires --mode mock')
     if args.mode == 'mock' and args.provider:
@@ -564,7 +562,7 @@ def install(args):
         print('Create an inference user next: docs/quickstarts/remote-gateway-pricetag/users.md')
     print('\nNext: open the dashboard, then connect OpenCode (quickstart steps 4–6).')
     print('Guide: docs/quickstarts/remote-gateway-pricetag/README.md')
-    if args.mode == 'mock':
+    if args.mode == 'mock' and not args.mock_profiles:
         print('Benchmark: sudo python3 scripts/pricetag/benchmark')
 
 

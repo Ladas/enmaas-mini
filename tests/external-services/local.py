@@ -144,6 +144,11 @@ def check_endpoints():
 
 
 def start(gateway=False, authorization_test=False):
+    if not (STATE/'credentials.json').exists():
+        volume = subprocess.run(['podman','volume','exists',POD+'-db'],
+            stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
+        if volume.returncode != 1:
+            raise ValueError('Cannot initialize credentials: retained database volume exists or inspection failed; restore matching state or explicitly remove the owned test volume')
     STATE.mkdir(mode=0o700, parents=True, exist_ok=True)
     check_endpoints()
     if not (STATE/'credentials.json').exists():

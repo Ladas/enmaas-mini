@@ -23,7 +23,7 @@ tests/pricetag/browser/node_modules/.bin/playwright install chromium
 On Linux, install Playwright's system dependencies with
 `tests/pricetag/browser/node_modules/.bin/playwright install-deps chromium`.
 
-Build the reviewed application candidates once. Auxiliary images and Praxis
+Build the reviewed Metering candidate and pull the installer-pinned enmaas-api image. Auxiliary images and Praxis
 are digest-pinned in `tests/external-services/images.json`. Published PriceTag
 images are separate from the source candidate needed for these OIDC checks.
 
@@ -36,13 +36,13 @@ git -C .state/sources/metering checkout --detach FETCH_HEAD &&
 .state/local-venv/bin/python scripts/pricetag/build-metering --source .state/sources/metering \
   --revision 2281e1a84bfc3b998e7db36bc01bae88130bfcdd \
   --tag localhost/pricetag-metering:upstream-2281e1a &&
-git init .state/sources/maas &&
-git -C .state/sources/maas fetch --depth 1 \
-  https://github.com/Ladas/models-as-a-service.git 6ac4c80ebc95f590e5f24593ac15bb80c7f9fa1d &&
-git -C .state/sources/maas checkout --detach FETCH_HEAD &&
-scripts/pricetag/build-maas --source .state/sources/maas \
-  --expected-commit 6ac4c80ebc95f590e5f24593ac15bb80c7f9fa1d
+MAAS_IMAGE=$(python3 -c 'import sys; sys.path.insert(0,"scripts/pricetag"); import install; print(install.PUBLISHED_MAAS_IMAGE)') &&
+podman pull --platform linux/amd64 "$MAAS_IMAGE"
 ```
+
+The pinned enmaas-api image currently provides `linux/amd64` only. On an ARM
+workstation the Podman VM needs amd64 emulation; otherwise run this qualification
+on an x86-64 Linux host. Emulated results do not qualify native ARM deployment.
 
 ## Run the complete checks
 
@@ -51,7 +51,10 @@ ENMAAS_LAB_INSTANCE=external-ci \
   .state/local-venv/bin/python tests/external-services/local-qualification.py
 ```
 
-The runner refuses existing state or pods, runs browser/API checks and removes
+For a fresh run while retaining old evidence/volumes, choose a unique
+`ENMAAS_LAB_INSTANCE=external-ci-SUFFIX` (1–12 lowercase letters/digits).
+
+The runner reserves the instance exclusively and refuses existing state or pods, runs browser/API checks and removes
 only its labelled containers and secrets. Private evidence remains in
 `.state/external-ci/`; named data volumes remain for inspection. Never upload
 the whole state directory: it contains test credentials and the private CA.
@@ -62,7 +65,7 @@ JSON/SSE inference with exact token/cost reconciliation; and gateway, Linux
 host, container and database telemetry.
 
 The **Local stack qualification** workflow runs contract tests on PRs. Its full
-runtime job is manually dispatched because it builds both application images.
+runtime job is manually dispatched because it builds Metering and starts the full service stack.
 CI uses a confined root-owned Podman store; the RHEL service deployment remains
 rootless. A green contract job alone does not establish runtime qualification.
 
@@ -80,7 +83,7 @@ export ENMAAS_LAB_PORT_OFFSET=12000
 .state/local-venv/bin/python tests/external-services/local.py test &&
 .state/local-venv/bin/python tests/external-services/gateway-sso.py start \
   --metering-image localhost/pricetag-metering:upstream-2281e1a \
-  --maas-image localhost/pricetag-maas:standalone \
+  --maas-image "$MAAS_IMAGE" \
   --praxis-image quay.io/opendatahub/praxis-experimental@sha256:502f120fed7b8e516ce1d78396045c8f72673672351432b9dc2e61baf5c13ac8 &&
 .state/local-venv/bin/python tests/external-services/gateway-sso.py test
 ```
@@ -116,3 +119,7 @@ Stop the sampler with Ctrl-C, then remove only this fixture's containers/secrets
 Keep `.state/local-review/` and its named volumes together if retaining evidence.
 Do not reuse old databases with freshly generated credentials. No command here
 prunes the engine or removes another deployment.
+
+If private state was removed but the database volume remains, startup stops before generating new credentials. Restore matching state or explicitly remove that owned test volume after accepting data loss; the helper never deletes volumes automatically.
+
+`--mode mock` keeps the dedicated fixture catalog used by `scripts/pricetag/benchmark`. Use the explicit installer option `--mock-profiles` only for replaceable OpenAI/external profiles; the basic benchmark command is not compatible with that catalog.

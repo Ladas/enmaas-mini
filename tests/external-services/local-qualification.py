@@ -1,6 +1,11 @@
 #!/usr/bin/env python3
 """Fresh local stack qualification; no AWS, RHEL or real provider access."""
 import argparse
+import contextlib
+import fcntl
+import stat
+import tempfile
+import re
 import importlib.util
 import json
 import os
@@ -10,6 +15,9 @@ import sys
 
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
+LOCK_ROOT = Path(tempfile.gettempdir()).resolve()
+sys.path.insert(0,str(ROOT/'scripts/pricetag'))
+import install as installer
 
 
 def load_lab():
@@ -19,14 +27,40 @@ def load_lab():
     return lab
 
 
+def lock_path(state):
+    # The Podman instance name is shared across checkouts, unlike .state paths.
+    return LOCK_ROOT/f'enmaas-{os.getuid()}-{state.name}-qualification.lock'
+
+
+@contextlib.contextmanager
+def reservation(state):
+    # Keep the lock inode across runs. Unlinking it would let another process
+    # lock a replacement inode while this run still owns the original.
+    path=lock_path(state)
+    fd=os.open(path,os.O_CREAT|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        info=os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid!=os.getuid() or info.st_mode&0o077:
+            raise ValueError('Qualification lock must be a private owned regular file')
+        try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        except BlockingIOError:raise ValueError('Another qualification owns this instance') from None
+        yield
+    finally:os.close(fd)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--metering-image', default='localhost/pricetag-metering:upstream-2281e1a')
-    parser.add_argument('--maas-image', default='localhost/pricetag-maas:standalone')
+    parser.add_argument('--maas-image', default=installer.PUBLISHED_MAAS_IMAGE)
     args = parser.parse_args()
-    if os.environ.get('ENMAAS_LAB_INSTANCE') != 'external-ci':
-        parser.error('Set ENMAAS_LAB_INSTANCE=external-ci; other fixtures are never reset')
+    if not re.fullmatch(r'external-ci(?:-[a-z0-9]{1,12})?',os.environ.get('ENMAAS_LAB_INSTANCE','')):
+        parser.error('Set ENMAAS_LAB_INSTANCE=external-ci or external-ci-SUFFIX; other fixtures are never reset')
     lab = load_lab()
+    with reservation(lab.STATE):
+        qualify(lab,args,parser)
+
+
+def qualify(lab,args,parser):
     if lab.STATE.exists():
         parser.error('Requires fresh local state; preserve or remove previous evidence manually')
     existing = subprocess.run(['podman', 'pod', 'exists', lab.POD],

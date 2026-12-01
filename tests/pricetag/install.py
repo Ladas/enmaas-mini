@@ -84,7 +84,7 @@ class InstallTest(unittest.TestCase):
         base = ['--hostname', 'gateway.example', '--plan']
         args = installer.parse_args(base + ['--mode', 'mock', '--mock-profiles'])
         self.assertTrue(args.mock_profiles)
-        self.assertTrue(installer.parse_args(base + ['--mode', 'mock']).mock_profiles)
+        self.assertFalse(installer.parse_args(base + ['--mode', 'mock']).mock_profiles)
         self.assertFalse(installer.parse_args(base + ['--mode', 'mock', '--demo-fixture']).mock_profiles)
         output = io.StringIO()
         with contextlib.redirect_stdout(output):
@@ -224,7 +224,7 @@ class InstallTest(unittest.TestCase):
                               installer.PUBLISHED_METERING_IMAGE):
                     self.assertEqual(text.count(image), 1)
                 self.assertNotIn('  Mode ', text)
-                self.assertIn('OpenAI (mock), External OpenAI/Messages (mock)' if mode == 'mock' else
+                self.assertIn('Mock providers (benchmark)' if mode == 'mock' else
                               'OpenAI, External (OpenAI-compatible + Anthropic Messages)', text)
 
     def test_sample_users_can_be_omitted_without_omitting_admin(self):

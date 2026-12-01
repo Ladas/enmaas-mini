@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import patch, Mock
 
 spec=importlib.util.spec_from_file_location('persona_runtime',(Path(__file__).resolve().parents[1] / 'persona-runtime.py'))
 p=importlib.util.module_from_spec(spec);spec.loader.exec_module(p)
@@ -34,7 +34,7 @@ class Runtime(unittest.TestCase):
             if fail_cleanup and args[0]=='rm':raise RuntimeError('cleanup failure')
             return b''
         lab=SimpleNamespace(POD='enmaas-unit',INSTANCE='unit',LABEL='io.enmaas.test-lab=unit',STATE=state,secret_name=lambda name:'unit-'+name,port=lambda role:28443)
-        return SimpleNamespace(lab=lab,run=run,prepare=SimpleNamespace(PYTHON='python-pinned'),maas_environment=lambda:{}),calls
+        return SimpleNamespace(lab=lab,run=run,prepare=SimpleNamespace(PYTHON='python-pinned'),maas_environment=lambda:{},migrate_maas=Mock(),wait_maas=Mock()),calls
 
     def test_fresh_databases_and_no_published_ports_cleanup_on_success(self):
         with tempfile.TemporaryDirectory() as tmp:

@@ -15,6 +15,15 @@ lab = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(lab)
 
 class LocalLab(unittest.TestCase):
+    def test_missing_credentials_never_reinitialize_retained_database(self):
+        with tempfile.TemporaryDirectory() as d:
+            root=Path(d)/'state'
+            for code in (0,125):
+                with patch.object(lab,'STATE',root),patch.object(lab.subprocess,'run',return_value=Mock(returncode=code)),patch.object(lab,'configure') as configure:
+                    with self.assertRaisesRegex(ValueError,'retained database'):lab.start()
+                    configure.assert_not_called()
+                    self.assertFalse(root.exists())
+
     def test_database_verifies_effective_mount_not_requested_size(self):
         for size in (65536000,536870912,0):
             with patch.object(lab.subprocess,'check_output',return_value=f'Filesystem Size Used Available Use% Mounted on\ntmpfs {size} 0 {size} 0% /dev/shm\n'):

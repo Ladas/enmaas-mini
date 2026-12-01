@@ -108,10 +108,13 @@ def main():
             sso.run('exec',sso.lab.POD+'-db','createdb','-U','keycloak',name);created_databases.append(name)
         dsn=lambda name:f"postgres://keycloak:{credentials['db']}@127.0.0.1:5432/{name}?sslmode=disable"
         db_secret=secret('maas-db',dsn(databases[1]).encode())
-        env=sso.maas_environment();env.update(ADDRESS='127.0.0.1:8090',METRICS_ADDRESS='127.0.0.1:9911')
+        env=sso.maas_environment()
         args=[]
         for name,value in env.items():args.extend(['--env',name+'='+value])
-        launch('maas',*args,'--secret',db_secret+',target=/run/secrets/maas-db-url,mode=0444',images['maas'])
+        sso.migrate_maas(images['maas'],db_secret)
+        launch('maas',*args,'--secret',db_secret+',type=env,target=DATABASE_URL',images['maas'],
+            'python','-m','uvicorn','app.main:app','--host','127.0.0.1','--port','8090')
+        sso.wait_maas(8090)
         env=dict(line.split('=',1) for line in (sso.lab.STATE/'gateway-sso.env').read_text().splitlines())
         env.update(DATABASE_URL=dsn(databases[0]),PORT='8089',METRICS_PORT='9910',
             M2M_SHARED_SECRET=secrets.token_hex(32),MANAGEMENT_API_SECRET=secrets.token_hex(32),

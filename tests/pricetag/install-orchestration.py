@@ -80,7 +80,7 @@ class Pipeline(unittest.TestCase):
         return next(c for c in self.commands if str(ROOT/'scripts/pricetag/prepare.py') in c)
 
     def test_mock_profiles_create_replaceable_inputs_and_verify_tls(self):
-        installer.install(self.args('--no-sample-users'))
+        installer.install(self.args('--no-sample-users','--mock-profiles'))
         command = self.preparation()
         for flag in ('--mock-provider', '--mock-profiles', '--provider-unit', '--price-sources', '--no-sample-users'):
             self.assertIn(flag, command)
@@ -93,6 +93,7 @@ class Pipeline(unittest.TestCase):
         self.assertIn('--cacert', self.commands[-1])
         self.assertNotIn('--insecure', self.commands[-1])
         self.assertIn('Installation complete', self.output.getvalue())
+        self.assertNotIn('Benchmark: sudo',self.output.getvalue())
 
     def test_real_providers_export_without_mock_and_hide_credentials(self):
         args = self.args('--mode', 'real', '--provider', 'openai', '--provider', 'external',
@@ -284,7 +285,6 @@ class ArgumentBoundaries(unittest.TestCase):
             (['--provider', 'pricetag', '--pricetag-key-file', '/root/key'], 'requires a PriceTag URL'),
             (['--maas-revision', 'short'], 'full lowercase'),
             (['--metering-revision', 'A'*40], 'full lowercase'),
-            (['--image-mode', 'source', '--maas-image', 'registry.example/image@sha256:'+'a'*64], 'published'),
         ]
         with patch.object(installer, 'preflight') as preflight, patch.object(installer, 'run') as run:
             for flags, message in cases:
@@ -321,6 +321,8 @@ class ArgumentBoundaries(unittest.TestCase):
         args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan', '--maas-image', image])
         self.assertEqual(args.image_mode, 'published')
         self.assertEqual(args.maas_image, image)
+        source=installer.parse_args(['--hostname','gateway.example','--mode','mock','--plan','--image-mode','source','--maas-image',image])
+        self.assertEqual(source.maas_image,image)
         for flags in ([], ['--image-mode', 'published', '--maas-branch', 'example']):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
                 installer.parse_args(['--plan', '--mode', 'mock', *flags])

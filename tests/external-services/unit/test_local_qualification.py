@@ -19,6 +19,25 @@ class Qualification(unittest.TestCase):
         return SimpleNamespace(STATE=root/'new-fixture', POD='enmaas-external-ci',
                                IMAGES={'praxis':'pinned-praxis'}, write=Mock())
 
+    def test_second_run_cannot_probe_or_clean_reserved_instance(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lab=self.fixture(Path(tmp))
+            with runner.reservation(lab.STATE):
+                with self.assertRaisesRegex(ValueError,'Another qualification'):
+                    with runner.reservation(Path(tmp)/'another-checkout'/lab.STATE.name):pass
+                with patch.dict(os.environ,ENMAAS_LAB_INSTANCE='external-ci'),patch.object(runner.sys,'argv',['qualify']),patch.object(runner,'load_lab',return_value=lab),patch.object(runner.subprocess,'run') as call:
+                    with self.assertRaisesRegex(ValueError,'Another qualification'):runner.main()
+                    call.assert_not_called()
+            with runner.reservation(lab.STATE):pass
+            lock=runner.lock_path(lab.STATE)
+            lock.chmod(0o644)
+            with self.assertRaisesRegex(ValueError,'private owned'):
+                with runner.reservation(lab.STATE):pass
+            lock.unlink();lock.symlink_to(lab.STATE.parent/'other')
+            with self.assertRaises(OSError):
+                with runner.reservation(lab.STATE):pass
+            lock.unlink()
+
     def test_other_instances_and_existing_state_or_pods_are_never_cleaned(self):
         with tempfile.TemporaryDirectory() as tmp:
             lab=self.fixture(Path(tmp))
