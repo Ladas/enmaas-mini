@@ -66,6 +66,21 @@ class RdsPlan(unittest.TestCase):
                 with self.assertRaises(FileExistsError):rds.create(aws,plan,journal)
                 self.assertEqual(before,aws.call.call_count)
 
+    def test_missing_managed_secret_leaves_creation_pending(self):
+        plan=rds.build_plan(**self.inputs())
+        replies=[{'GroupId':'sg-abcdef12'},{}, {'DBSubnetGroup':{'DBSubnetGroupArn':'arn:subnet'}},
+            {'DBParameterGroup':{'DBParameterGroupArn':'arn:parameter'}},{},
+            {'DBInstance':{'DBInstanceIdentifier':'lab-test-postgres','DBInstanceArn':'arn:db','DbiResourceId':'db-ORIGINAL'}}]
+        with tempfile.TemporaryDirectory() as directory:
+            path=Path(directory)/'journal.json';aws=Mock();aws.call.side_effect=replies
+            with self.assertRaisesRegex(ValueError,'secret'):
+                rds.create(aws,plan,path)
+            saved=json.loads(path.read_text())
+            self.assertFalse(saved['Created'])
+            self.assertEqual(saved['Pending']['Name'],'Instance')
+            self.assertEqual(len(aws.call.call_args_list),6)
+            self.assertNotIn('Instance',saved['Resources'])
+
     def test_verifier_rejects_public_unencrypted_or_broad_ingress(self):
         import copy
         plan=rds.build_plan(**self.inputs())
@@ -88,6 +103,16 @@ class RdsPlan(unittest.TestCase):
                   for index in range(3)]]
             return rds.verify(aws,state,plan['AccountId'],plan['Region'])
         self.assertTrue(check(db,group)['Ready'])
+        upgraded=check({**db,'EngineVersion':'17.12'},group)
+        self.assertTrue(upgraded['Ready'])
+        self.assertEqual(upgraded['ObservedEngineVersion'],'17.12')
+        self.assertEqual(upgraded['PlannedEngineVersion'],'17.6')
+        for version in ('18.1','17.5','garbage',None):
+            with self.subTest(version=version),self.assertRaises(ValueError):
+                check({**db,'EngineVersion':version},group)
+        state['Plan']['Instance']['AutoMinorVersionUpgrade']=False
+        with self.assertRaises(ValueError):check({**db,'EngineVersion':'17.12','AutoMinorVersionUpgrade':False},group)
+        state['Plan']['Instance']['AutoMinorVersionUpgrade']=True
         for subnets in ([], db['DBSubnetGroup']['Subnets'][:1],
                         db['DBSubnetGroup']['Subnets'] * 2,
                         [{'SubnetIdentifier':'subnet-ffffffff','SubnetStatus':'Active'},

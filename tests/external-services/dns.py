@@ -108,7 +108,8 @@ def execute(args, manifest, *, invalid=invalid_operation):
     if not manifest['zone_id']:invalid('selected deployment has no DNS configuration')
     registry.validate(manifest)
     addresses={role:getattr(args,role+'_ip') for role in ROLES}
-    if args.journal.exists() or args.journal.is_symlink():
+    loaded_journal = args.journal.exists() or args.journal.is_symlink()
+    if loaded_journal:
         journal=load_journal(args.journal,manifest)
         if any(addresses.values()) and addresses!=journal['addresses']:
             invalid('addresses differ from the immutable journal')
@@ -133,7 +134,7 @@ def execute(args, manifest, *, invalid=invalid_operation):
         if exact:
             return {'state':'matching','changes_made':False,'delegation_verified':False}
         if live:raise ValueError('DNS collision; existing records will not be overwritten')
-        if not args.journal.exists():write_journal(args.journal,journal)
+        if not loaded_journal:write_journal(args.journal,journal)
         batch={'Changes':[{'Action':'CREATE','ResourceRecordSet':row} for row in expected]}
     else:
         if not live:

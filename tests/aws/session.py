@@ -85,8 +85,10 @@ class SessionTest(unittest.TestCase):
             with self.subTest(shell=shell):
                 output = self.run_shell(shell, SETUP + """
 AWS_TEST_EXPECTED_ACCOUNT=999999999999
+export AWS_ROLE_ARN=arn:aws:iam::123456789012:role/inherited AWS_WEB_IDENTITY_TOKEN_FILE=/unused/token AWS_ROLE_SESSION_NAME=inherited
 aws_test_profile lab-role || exit 1
 [ -z "${AWS_ACCESS_KEY_ID:-}" ] && [ -z "${AWS_SECRET_ACCESS_KEY:-}" ] || exit 1
+[ -z "${AWS_ROLE_ARN:-}" ] && [ -z "${AWS_WEB_IDENTITY_TOKEN_FILE:-}" ] && [ -z "${AWS_ROLE_SESSION_NAME:-}" ] || exit 1
 if aws_test_discover; then printf 'WRONG_ACCOUNT_ACCEPTED\\n'; fi
 AWS_TEST_EXPECTED_ACCOUNT=123456789012
 if aws_test_discover; then printf 'PROFILE_OK\\n'; fi

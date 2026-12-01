@@ -146,7 +146,10 @@ def create(aws,plan,path):
     def operation(name,service,action,options,extract):
         state['Pending']={'Name':name,'Service':service,'Action':action};save()
         response=aws.call(service,action,**options)
-        state['Resources'][name]=extract(response)
+        value=extract(response)
+        if name=='Instance' and not value['MasterSecretArn']:
+            raise ValueError('Managed secret ARN not returned; preserve pending journal and reconcile the created database before retrying')
+        state['Resources'][name]=value
         state['Pending']=None;save()
     try:
         save()
@@ -181,8 +184,16 @@ def verify(aws,state,account,region):
     resource_id=state['Resources']['Instance'].get('ResourceId')
     if not resource_id or db.get('DbiResourceId')!=resource_id:
         raise ValueError('RDS immutable resource ID missing or changed; manual journal reconciliation required')
-    for field in ('Engine','EngineVersion','DBInstanceClass','StorageEncrypted','PubliclyAccessible','DeletionProtection','BackupRetentionPeriod','MultiAZ','AutoMinorVersionUpgrade'):
+    for field in ('Engine','DBInstanceClass','StorageEncrypted','PubliclyAccessible','DeletionProtection','BackupRetentionPeriod','MultiAZ','AutoMinorVersionUpgrade'):
         if db.get(field)!=expected[field]:raise ValueError('RDS setting differs: '+field)
+    planned=expected['EngineVersion'];observed=db.get('EngineVersion','')
+    if observed!=planned:
+        if (not expected['AutoMinorVersionUpgrade']
+                or not isinstance(observed,str)
+                or not re.fullmatch(r'[0-9]+\.[0-9]+',observed)
+                or observed.split('.')[0]!=planned.split('.')[0]
+                or int(observed.split('.')[1])<int(planned.split('.')[1])):
+            raise ValueError('RDS setting differs: EngineVersion')
     if (db.get('StorageType')!=expected['StorageType'] or db.get('MaxAllocatedStorage')!=expected['MaxAllocatedStorage']
             or not expected['AllocatedStorage']<=db.get('AllocatedStorage',0)<=expected['MaxAllocatedStorage']):
         raise ValueError('RDS storage bounds differ')
@@ -235,7 +246,8 @@ def verify(aws,state,account,region):
            and all(subnet.get('SubnetStatus')=='Active' for subnet in subnets)
            and db['MasterUserSecret'].get('SecretStatus')=='active'
            and isinstance(endpoint,str) and bool(endpoint.strip()))
-    return {'Ready':ready,'State':db['DBInstanceStatus'],'Endpoint':endpoint,
+    return {'PlannedEngineVersion':planned,'ObservedEngineVersion':observed,
+            'Ready':ready,'State':db['DBInstanceStatus'],'Endpoint':endpoint,
             'TLSMode':'verify-full','ApplicationRolesAndConnectivity':'not qualified'}
 
 

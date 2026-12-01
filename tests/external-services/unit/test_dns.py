@@ -20,6 +20,25 @@ class Dns(unittest.TestCase):
     def test_programmatic_validation_uses_value_error(self):
         with self.assertRaises(ValueError):dns.invalid_operation('invalid request')
 
+    def test_concurrent_journal_winner_prevents_losing_cloud_write(self):
+        from types import SimpleNamespace
+        with tempfile.TemporaryDirectory() as temporary:
+            path=Path(temporary)/'dns.json'
+            args=SimpleNamespace(action='create',journal=path,
+                confirm='create '+self.manifest['id']+' '+self.manifest['account'],
+                **{role+'_ip':value for role,value in self.addresses.items()})
+            winner={'version':1,'manifest':self.manifest,'addresses':self.addresses,'nonce':'a'*32}
+            winner['records']=dns.records(self.manifest,self.addresses,winner['nonce'])
+            aws=Mock();aws.call.side_effect=[{'Account':self.manifest['account'],'Arn':'arn:user'},
+                {'HostedZone':{'Id':'Z123ABC','Name':'example.com.','Config':{'PrivateZone':False}}}]
+            def race(*_):
+                dns.write_journal(path,winner)
+                return []
+            with patch.object(dns,'Aws',return_value=aws),patch.object(dns,'live_records',side_effect=race):
+                with self.assertRaises(FileExistsError):dns.execute(args,self.manifest)
+            self.assertEqual(dns.load_journal(path,self.manifest),winner)
+            self.assertEqual(len(aws.call.call_args_list),2)
+
     def test_records_have_exact_scope_and_owner_nonce(self):
         records=dns.records(self.manifest,self.addresses,'a'*32)
         self.assertEqual(len(records),4)

@@ -59,7 +59,9 @@ def inventory(manifest, journals, resources):
         volume = resources['volumes'].get(identifier)
         if (volume is None or not vm.owned_tags(volume, prefix, scenario)
                 or not disk.get('DeleteOnTermination')
-                or {a['InstanceId'] for a in volume.get('Attachments', [])} != {state['InstanceId']}
+                or len(volume.get('Attachments', [])) != 1
+                or volume['Attachments'][0].get('InstanceId') != state['InstanceId']
+                or volume['Attachments'][0].get('Device') != state['RootDeviceName']
                 or identifier in consumed['volumes']):
             raise ValueError('root volume ownership, attachment or deletion policy differs')
         consumed['volumes'].add(identifier)

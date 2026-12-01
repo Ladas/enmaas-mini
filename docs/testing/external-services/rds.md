@@ -135,3 +135,5 @@ The runtime test uses a new network-disabled PostgreSQL container. It verifies S
 6. Qualify hostname/certificate verification, denied non-TLS access, migrations, accounting, reconnection and cleanup on supplied infrastructure.
 
 Sources: [RDS create-instance options](https://docs.aws.amazon.com/cli/latest/reference/rds/create-db-instance.html), [PostgreSQL TLS and hostname verification](https://docs.aws.amazon.com/AmazonRDS/latest/UserGuide/PostgreSQL.Concepts.General.SSL.html). See the [cleanup inventory](cleanup.md).
+
+Automatic PostgreSQL minor upgrades are accepted within the planned major version; verification prints both planned and observed versions and rejects downgrades. If creation omits the managed secret ARN, the journal remains pending: inspect the created database and reconcile its identity before retrying. Never repeat creation with a new journal.

@@ -28,10 +28,37 @@ class Termination(unittest.TestCase):
             self.assertEqual(client.call('sts','get-caller-identity'),{})
         self.assertEqual(run.call_args.kwargs['timeout'],60)
         for response in (SimpleNamespace(returncode=1,stdout='SECRET'),SimpleNamespace(returncode=0,stdout='[]'),
-                         SimpleNamespace(returncode=0,stdout='not json')):
+                         SimpleNamespace(returncode=0,stdout='not json'),SimpleNamespace(returncode=0,stdout='{"NextToken":"more"}'),SimpleNamespace(returncode=0,stdout='{"Marker":"more"}')):
             with patch.object(t.subprocess,'run',return_value=response),self.assertRaises(ValueError) as error:
                 client.call('sts','get-caller-identity')
             self.assertNotIn('SECRET',str(error.exception))
+
+    def test_rds_group_verified_but_excluded_from_vm_dependencies(self):
+        m=self.manifest()
+        journal={'Plan':{'AccountId':m['account'],'Region':m['region'],'Prefix':m['id']},
+                 'Resources':{'SecurityGroup':'sg-db'}}
+        resources={'instances':{'i-11111111':{'State':{'Name':'running'},'VpcId':'vpc-12345678',
+            'SubnetId':'subnet-12345678','NetworkInterfaces':[{'NetworkInterfaceId':'eni-1','Attachment':{'DeviceIndex':0}}]}},
+            'groups':{'sg-vm':{},'sg-db':{}},'volumes':{},'keys':{}}
+        journals={'gateway':{'InstanceId':'i-11111111','SecurityGroupId':'sg-vm','VpcId':'vpc-12345678','SubnetId':'subnet-12345678'}}
+        deps=[{'id':'eni-1','instance':'i-11111111','relationship':'journaled VM','delete_with_instance':True}]
+        for mode in ('valid','foreign','missing','shared','verification-fails'):
+            current=copy.deepcopy(resources);record=copy.deepcopy(journal);aws=Mock()
+            if mode=='foreign':record['Plan']['Prefix']='foreign'
+            if mode=='missing':del current['groups']['sg-db']
+            if mode=='shared':record['Resources']['SecurityGroup']='sg-vm'
+            def verify(reader,*_):
+                if mode=='verification-fails':raise ValueError('ownership differs')
+                reader.call('rds','describe-db-instances',db_instance_identifier='test')
+            with self.subTest(mode=mode),patch.object(t.inventory.vm,'check_identity'),patch.object(t.inventory,'collect_resources',return_value=current),patch.object(t.inventory.rds,'verify',side_effect=verify),patch.object(t.inventory,'inventory',return_value=[]) as inventory,patch.object(t.inventory,'network_dependencies',return_value=deps) as dependencies:
+                if mode!='valid':
+                    with self.assertRaises(ValueError):t.verified_snapshot(aws,m,journals,record)
+                    inventory.assert_not_called()
+                else:
+                    t.verified_snapshot(aws,m,journals,record)
+                    self.assertEqual(dependencies.call_args.args[2],{'sg-vm'})
+                    self.assertEqual(set(current['groups']),{'sg-vm'})
+                    aws.call.assert_called_once_with('rds','describe-db-instances',DBInstanceIdentifier='test')
 
     def test_live_snapshot_requires_primary_interface_and_stable_state(self):
         m=self.manifest();resources={'instances':{},'groups':{'sg-one':{}},'volumes':{},'keys':{}}
@@ -90,7 +117,7 @@ class Termination(unittest.TestCase):
                     'Ebs':{'VolumeId':vid,'DeleteOnTermination':True}}]})
             groups.append({'GroupId':gid,'OwnerId':m['account'],'Tags':tags})
             keys.append({'KeyName':prefix,'Tags':tags})
-            volumes.append({'VolumeId':vid,'Tags':tags,'Attachments':[{'InstanceId':iid}]})
+            volumes.append({'VolumeId':vid,'Tags':tags,'Attachments':[{'InstanceId':iid,'Device':'/dev/sda1'}]})
             interfaces.append({'NetworkInterfaceId':eni,'OwnerId':m['account'],
                 'Groups':[{'GroupId':gid}],'RequesterManaged':False,
                 'Attachment':{'InstanceId':iid,'DeleteOnTermination':True}})
@@ -99,8 +126,9 @@ class Termination(unittest.TestCase):
             ('ec2','describe-key-pairs'):{'KeyPairs':keys},
             ('ec2','describe-volumes'):{'Volumes':volumes},
             ('ec2','describe-network-interfaces'):{'NetworkInterfaces':interfaces}})
-        for mode in ('valid','foreign-tag','retained-disk','foreign-interface','partial'):
+        for mode in ('valid','foreign-tag','retained-disk','foreign-interface','partial','moved-root'):
             replies=copy.deepcopy(responses);aws=Mock()
+            if mode=='moved-root':replies[('ec2','describe-volumes')]['Volumes'][0]['Attachments'][0]['Device']='/dev/sdf'
             if mode=='foreign-tag':replies[('ec2','describe-volumes')]['Volumes'][0]['Tags']=[]
             if mode=='retained-disk':replies[('ec2','describe-instances')]['Reservations'][0]['Instances'][0]['BlockDeviceMappings'][0]['Ebs']['DeleteOnTermination']=False
             if mode=='foreign-interface':replies[('ec2','describe-network-interfaces')]['NetworkInterfaces'][0]['RequesterManaged']=True
@@ -159,6 +187,14 @@ class Termination(unittest.TestCase):
         self.assertFalse(execute.call_args.kwargs['apply'])
         self.assertEqual({call.args[0].name for call in read.call_args_list},
                          {manifest['id']+'-'+role+'.json' for role in t.inventory.ROLES})
+
+    def test_cli_passes_only_explicit_private_rds_journal(self):
+        manifest=self.manifest();rds={'Plan':{'Prefix':manifest['id']}}
+        def read(path):return rds if path.name=='rds.json' else {}
+        with patch.object(sys,'argv',['cleanup','--manifest','/tmp/manifest','--state-dir','/tmp/state','--journal','/tmp/ledger','--rds-journal','/tmp/rds.json']),patch.object(t.inventory.registry,'load',return_value=manifest),patch.object(t.inventory.registry,'read_private_json',side_effect=read),patch.object(t,'execute',return_value={}) as execute,contextlib.redirect_stdout(io.StringIO()):
+            t.main()
+        self.assertIs(execute.call_args.kwargs['rds_journal'],rds)
+        self.assertFalse(execute.call_args.kwargs['apply'])
 
     def test_policy_cli_is_offline_and_requires_journal_for_preview(self):
         m=self.manifest()

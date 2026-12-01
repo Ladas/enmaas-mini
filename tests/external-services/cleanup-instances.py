@@ -23,7 +23,8 @@ ledger=importlib.util.module_from_spec(spec);spec.loader.exec_module(ledger)
 class Aws:
     WRITES={('ec2','terminate-instances')}
     READS={('sts','get-caller-identity'),*[('ec2',name) for name in (
-        'describe-instances','describe-security-groups','describe-key-pairs','describe-volumes','describe-network-interfaces')]}
+        'describe-instances','describe-security-groups','describe-key-pairs','describe-volumes','describe-network-interfaces')]} | {('rds',action) for action in ('describe-db-instances','describe-db-parameters',
+            'describe-db-parameter-groups','list-tags-for-resource')}
     def __init__(self,manifest,apply=False):self.manifest=manifest;self.apply=apply
     def call(self,service,action,**options):
         if (service,action) not in self.READS and not (self.apply and (service,action) in self.WRITES):
@@ -37,20 +38,31 @@ class Aws:
             if r.returncode:raise ValueError()
             result=json.loads(r.stdout or '{}')
             if not isinstance(result,dict):raise ValueError()
+            if result.get('NextToken') or result.get('Marker'):raise ValueError()
             return result
         except (OSError,ValueError,subprocess.TimeoutExpired):
             raise ValueError('AWS cleanup call failed or timed out; inspect its journal before retrying') from None
 
 
-def verified_snapshot(aws,manifest,journals):
+def verified_snapshot(aws,manifest,journals,rds_journal=None):
     inventory.registry.validate(manifest)
     inventory.vm.check_identity(aws,manifest['account'])
     # Inventory uses snake-case options with its shared client; normalize to AWS JSON keys.
     class Reader:
         def call(self,service,action,**options):
-            return aws.call(service,action,**{''.join(p.title() for p in key.split('_')):value for key,value in options.items()})
+            return aws.call(service,action,**{''.join(p.upper() if p=='db' else p.title() for p in key.split('_')):value for key,value in options.items()})
     reader=Reader()
     resources=inventory.collect_resources(reader,manifest)
+    if rds_journal is not None:
+        # Verify the separately owned database before excluding its group. Never
+        # exclude arbitrary tagged resources or authorize RDS deletion here.
+        for key,value in {'AccountId':manifest['account'],'Region':manifest['region'],'Prefix':manifest['id']}.items():
+            if rds_journal['Plan'].get(key)!=value:raise ValueError('RDS journal differs from deployment')
+        inventory.rds.verify(reader,rds_journal,manifest['account'],manifest['region'])
+        group=rds_journal['Resources']['SecurityGroup']
+        if group not in resources['groups'] or any(row.get('SecurityGroupId')==group for row in journals.values()):
+            raise ValueError('RDS group is missing or unexpectedly shared with a VM')
+        del resources['groups'][group]
     rows=inventory.inventory(manifest,journals,resources)
     groups=set(resources['groups']);instances=set(resources['instances'])
     dependencies=inventory.network_dependencies(reader,manifest['account'],groups,instances)
@@ -82,8 +94,8 @@ def cleanup_policy(manifest,journals):
     """Render an optional exact-instance policy; never attach it or contact AWS."""
     inventory.registry.validate(manifest)
     statements=[{'Sid':'CleanupDiscovery','Effect':'Allow',
-        'Action':['ec2:'+''.join(part.title() for part in action.split('-'))
-                  for service,action in sorted(Aws.READS) if service=='ec2'],
+        'Action':[service+':'+''.join(part.upper() if part=='db' else part.title() for part in action.split('-'))
+                  for service,action in sorted(Aws.READS) if service!='sts'],
         'Resource':['*'],'Condition':{'StringEquals':{'aws:RequestedRegion':manifest['region']}}}]
     seen=set()
     for role,scenario in inventory.ROLES.items():
@@ -107,11 +119,11 @@ def required_confirmation(manifest):
     return 'delete VM data '+manifest['id']+' '+manifest['account']+' '+manifest['region']
 
 
-def execute(aws,manifest,journals,journal,*,apply,confirmation):
+def execute(aws,manifest,journals,journal,*,apply,confirmation,rds_journal=None):
     inventory.registry.validate(manifest)
     expected=required_confirmation(manifest)
     if apply and confirmation!=expected:raise ValueError('Exact VM data-loss confirmation required')
-    snapshot=verified_snapshot(aws,manifest,journals)
+    snapshot=verified_snapshot(aws,manifest,journals,rds_journal)
     result={'deployment':manifest['id'],'account':manifest['account'],'region':manifest['region'],
         **snapshot,'termination_requested':False,'termination_verified':False,
         'confirmation':expected,'remaining':['DNS','security groups and key pairs','optional RDS/backups',
@@ -119,7 +131,7 @@ def execute(aws,manifest,journals,journal,*,apply,confirmation):
     if not apply:return result
     journal=ledger.Journal(journal)
     journal.append({'event':'plan','result':result})
-    if verified_snapshot(aws,manifest,journals)!=snapshot:
+    if verified_snapshot(aws,manifest,journals,rds_journal)!=snapshot:
         raise ValueError('Live ownership changed; no termination requested')
     journal.append({'event':'intent','action':'terminate-instances','instances':snapshot['instances']})
     try:
@@ -187,6 +199,7 @@ def main():
     parser.add_argument('--manifest',required=True,type=Path)
     parser.add_argument('--state-dir',required=True,type=Path)
     parser.add_argument('--journal',type=Path)
+    parser.add_argument('--rds-journal',type=Path,help='private RDS creation journal when this deployment has RDS')
     mode=parser.add_mutually_exclusive_group()
     mode.add_argument('--apply',action='store_true')
     mode.add_argument('--verify',action='store_true',help='observe the same termination journal without retrying writes')
@@ -202,7 +215,8 @@ def main():
     if args.verify:
         result=verify_termination(Aws(manifest),manifest,journals,args.journal)
     else:
-        result=execute(Aws(manifest,args.apply),manifest,journals,args.journal,apply=args.apply,confirmation=args.confirm)
+        result=execute(Aws(manifest,args.apply),manifest,journals,args.journal,apply=args.apply,confirmation=args.confirm,
+            rds_journal=inventory.registry.read_private_json(args.rds_journal) if args.rds_journal else None)
     print(json.dumps(result,indent=2))
 
 if __name__=='__main__':

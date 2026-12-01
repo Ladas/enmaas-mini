@@ -133,7 +133,7 @@ class Inventory(unittest.TestCase):
                     {'DeviceName': '/dev/sda1', 'Ebs': {'VolumeId': volume, 'DeleteOnTermination': True}}]}
             resources['groups'][group] = {'Tags': tags, 'OwnerId': manifest['account']}
             resources['keys'][prefix] = {'Tags': tags}
-            resources['volumes'][volume] = {'Tags': tags, 'Attachments': [{'InstanceId': instance}]}
+            resources['volumes'][volume] = {'Tags': tags, 'Attachments': [{'InstanceId': instance, 'Device':'/dev/sda1'}]}
         return manifest, journals, resources
 
     def test_live_resource_collection_rejects_partial_and_duplicate_results(self):

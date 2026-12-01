@@ -145,6 +145,10 @@ python3 tests/external-services/cleanup-instances.py \
   --journal "$CLEANUP_JOURNAL"
 ```
 
+When RDS was provisioned, append `--rds-journal ".state/$RUN_PREFIX-rds.json"`
+to both VM cleanup preview and apply, using the actual RDS creation journal path.
+The database is verified but retained; only the three VM groups enter the VM interface check.
+
 ### Review the optional VM-termination policy
 
 Render a policy for the three instance IDs in the creation journals, without
@@ -158,7 +162,7 @@ python3 tests/external-services/cleanup-instances.py \
 An administrator must review this policy and its intended principal separately.
 It is **not attached** by this command or by operator bootstrap. Write permission
 is limited to `TerminateInstances` on the three exact account/region instance
-ARNs, conditional on their recorded ownership tags. Read-only EC2 discovery is
+ARNs, conditional on their recorded ownership tags. Read-only EC2/RDS discovery is
 region-scoped and can expose metadata for other resources in that region; these
 Describe calls cannot be restricted to the same instance ARNs. The policy does
 not grant retagging, direct volume deletion or IAM modification.
@@ -291,6 +295,9 @@ Network resources, DNS, RDS, backups and local files still need their own cleanu
 
 ## Print the deletion inventory
 
+Set `LAUNCH_JOURNAL_DIR="$INFRA_JOURNAL"` for the combined deployment, or
+`LAUNCH_JOURNAL_DIR="$AWS_TEST_REPO/.state"` for the original VM helper.
+
 In the AWS administrator terminal used for provisioning, print only the non-secret ownership/resource fields from the three launch journals:
 
 ```sh
@@ -299,7 +306,7 @@ In the AWS administrator terminal used for provisioning, print only the non-secr
   for role in gateway keycloak observability; do
     jq --arg role "$role" \
       '{Role:$role, AccountId, Region, Prefix, InstanceId, SecurityGroupId, KeyPairName, ApplyStatus}' \
-      "$AWS_TEST_REPO/.state/$RUN_PREFIX-$role.json"
+      "$LAUNCH_JOURNAL_DIR/$RUN_PREFIX-$role.json"
   done
 )
 ```
