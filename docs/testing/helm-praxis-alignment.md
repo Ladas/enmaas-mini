@@ -46,6 +46,9 @@ blocker was established. This is an interrupted experiment, not a completed
 suite or a qualification of the remaining JWT, provider or feature cases.
 Its disposable containers and network were explicitly removed; evidence was
 archived privately. No quota filter was removed to obtain a passing result.
+The focused all-in-one/memory `--case contracts` control passes with the
+released experimental digest on the same host; it does not qualify the other
+legacy cases or the canonical image.
 
 A focused replay uses only synthetic inference:
 
