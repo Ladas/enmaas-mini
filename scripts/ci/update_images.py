@@ -84,8 +84,21 @@ def yaml_pins(text, repository, digest, observed):
             entries = {k.value: v for k, v in node.value if isinstance(k, yaml.ScalarNode)}
             repo = entries.get('repository')
             pin = entries.get('digest')
+            if isinstance(repo, yaml.ScalarNode) and repo.value == repository and pin is None:
+                observed.append('')
+                if node.flow_style:
+                    position = node.value[0][0].start_mark.index
+                    replacement = 'digest: ' + json.dumps(digest) + ', '
+                else:
+                    key = next(k for k, _ in node.value if k.value == 'repository')
+                    position = key.start_mark.index - key.start_mark.column
+                    replacement = ' ' * key.start_mark.column + 'digest: ' + json.dumps(digest) + '\n'
+                edits.append((position, position, replacement))
             if (isinstance(repo, yaml.ScalarNode) and repo.value == repository
                     and isinstance(pin, yaml.ScalarNode)):
+                raw = text[pin.start_mark.index:pin.end_mark.index].lstrip()
+                if raw.startswith('&'):
+                    raise ValueError('YAML anchor on image digest requires explicit independent pins: ' + repository)
                 if pin.value and not re.fullmatch(DIGEST, pin.value):
                     raise ValueError('invalid existing digest for ' + repository)
                 observed.append(pin.value)
@@ -134,7 +147,7 @@ def plan(root, catalog, resolver=resolve):
         candidate = candidates[component]
         digest = candidate['digest']
         # Exact repository boundaries avoid accidentally editing sibling names.
-        ref = re.compile(re.escape(repository) + r'(?::[\w][\w.-]*)?(?:@' + DIGEST + r')?(?![\w./:@-])')
+        ref = re.compile(r'(?<![\w./:@-])(?:docker://)?' + re.escape(repository) + r'(?::[\w][\w.-]*)?(?:@' + DIGEST + r')?(?![\w./:@-])')
         affected = []
         old_digests = set()
         found = False
@@ -159,8 +172,8 @@ def plan(root, catalog, resolver=resolve):
                     old_digests.update(pin for pin in observed if pin)
             # Inventory tables keep the digest in the cell after its repository.
             if name.endswith('.md'):
-                row_pin = re.compile(r'(\|[^|\n]*' + re.escape(repository)
-                                     + r'[^|\n]*\|[ \t]*`?)(' + DIGEST + r')')
+                row_pin = re.compile(r'(\|[ \t]*`?' + re.escape(repository)
+                                     + r'`?[ \t]*\|[ \t]*`?)(' + DIGEST + r')')
                 def replace_row(match):
                     nonlocal found
                     found = True

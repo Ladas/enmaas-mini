@@ -137,6 +137,34 @@ class UpdateTests(unittest.TestCase):
         files, changes, skipped = self.plan()
         self.assertEqual((files, changes, len(skipped)), ({}, [], 1))
 
+    def test_inventory_repository_prefix_does_not_match_sibling(self):
+        self.track('README.md', f'| `{REPO}-other` | `{OLD}` |\n')
+        files, changes, skipped = self.plan()
+        self.assertEqual((files, changes, len(skipped)), ({}, [], 1))
+
+    def test_full_reference_does_not_match_embedded_registry_path(self):
+        self.track('images.env', f'IMAGE=mirror.example/{REPO}@{OLD}\n')
+        self.assertEqual(self.plan()[:2], ({}, []))
+
+    def test_tag_only_yaml_gets_digest(self):
+        self.track('example.yaml', f'image:\n  repository: {REPO}\n  tag: main\n')
+        files, changes, skipped = self.plan()
+        self.assertIn(NEW, files['example.yaml'])
+        self.assertFalse(skipped)
+        self.assertEqual(u.yaml.safe_load(files['example.yaml'])['image']['digest'], NEW)
+
+    def test_tag_only_flow_yaml_gets_digest(self):
+        self.track('example.yaml', f'image: {{repository: {REPO}, tag: main}}\n')
+        files, _, _ = self.plan()
+        self.assertEqual(u.yaml.safe_load(files['example.yaml'])['image']['digest'], NEW)
+
+    def test_anchored_digest_fails_without_writing(self):
+        original = f'image:\n  repository: {REPO}\n  digest: &pin "{OLD}"\nother:\n  digest: *pin\n'
+        self.track('example.yaml', original)
+        with self.assertRaisesRegex(ValueError, 'anchor'):
+            self.plan()
+        self.assertEqual((self.root / 'example.yaml').read_text(), original)
+
     def test_registry_reads_provenance_from_immutable_digest(self):
         metadata = {'Digest': NEW, 'Os': 'linux', 'Architecture': 'amd64',
                     'Labels': {'org.opencontainers.image.revision': REV,
