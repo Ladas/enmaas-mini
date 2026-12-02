@@ -1,5 +1,7 @@
 # enMAAS Mini
 
+[Automated Quay image digest refresh](docs/development/image-refresh.md) describes the daily/manual update PRs and maintainer setup.
+
 [![Documentation](https://img.shields.io/badge/docs-GitHub%20Pages-blue)](https://redhat-et.github.io/enmaas-mini/)
 [![Deploy documentation](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml/badge.svg)](https://github.com/redhat-et/enmaas-mini/actions/workflows/pages.yml)
 
