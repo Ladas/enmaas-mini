@@ -71,6 +71,7 @@ def yaml_pins(text, repository, digest, observed):
     """Replace scalar spans rather than reserializing YAML/comments/expressions."""
     try:
         documents = list(yaml.compose_all(text))
+        anchors = [t for t in yaml.scan(text) if isinstance(t, yaml.tokens.AnchorToken)]
     except yaml.YAMLError:
         return text
     edits = []
@@ -91,13 +92,14 @@ def yaml_pins(text, repository, digest, observed):
                     replacement = 'digest: ' + json.dumps(digest) + ', '
                 else:
                     key = next(k for k, _ in node.value if k.value == 'repository')
-                    position = key.start_mark.index - key.start_mark.column
-                    replacement = ' ' * key.start_mark.column + 'digest: ' + json.dumps(digest) + '\n'
+                    end = text.find('\n', repo.end_mark.index)
+                    position = end + 1 if end != -1 else len(text)
+                    prefix = '' if end != -1 else '\n'
+                    replacement = prefix + ' ' * key.start_mark.column + 'digest: ' + json.dumps(digest) + '\n'
                 edits.append((position, position, replacement))
             if (isinstance(repo, yaml.ScalarNode) and repo.value == repository
                     and isinstance(pin, yaml.ScalarNode)):
-                raw = text[pin.start_mark.index:pin.end_mark.index].lstrip()
-                if raw.startswith('&'):
+                if any(pin.start_mark.index <= token.start_mark.index < pin.end_mark.index for token in anchors):
                     raise ValueError('YAML anchor on image digest requires explicit independent pins: ' + repository)
                 if pin.value and not re.fullmatch(DIGEST, pin.value):
                     raise ValueError('invalid existing digest for ' + repository)
@@ -113,6 +115,10 @@ def yaml_pins(text, repository, digest, observed):
         visit(document)
     for start, end, replacement in sorted(edits, reverse=True):
         text = text[:start] + replacement + text[end:]
+    try:
+        list(yaml.compose_all(text))
+    except yaml.YAMLError as error:
+        raise ValueError('image update would produce invalid YAML') from error
     return text
 
 

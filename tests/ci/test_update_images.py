@@ -165,6 +165,16 @@ class UpdateTests(unittest.TestCase):
             self.plan()
         self.assertEqual((self.root / 'example.yaml').read_text(), original)
 
+    def test_tag_only_yaml_sequence_gets_valid_digest(self):
+        self.track('example.yaml', f'images:\n  - repository: {REPO}\n    tag: main\n')
+        files, _, _ = self.plan()
+        self.assertEqual(u.yaml.safe_load(files['example.yaml'])['images'][0]['digest'], NEW)
+
+    def test_tagged_anchored_digest_fails_without_writing(self):
+        self.track('example.yaml', f'image:\n  repository: {REPO}\n  digest: !!str &pin "{OLD}"\nother:\n  digest: *pin\n')
+        with self.assertRaisesRegex(ValueError, 'anchor'):
+            self.plan()
+
     def test_registry_reads_provenance_from_immutable_digest(self):
         metadata = {'Digest': NEW, 'Os': 'linux', 'Architecture': 'amd64',
                     'Labels': {'org.opencontainers.image.revision': REV,
