@@ -59,12 +59,29 @@ class UpdateTests(unittest.TestCase):
         files, changes, skipped = self.plan()
         self.assertEqual(len(changes), 1)
         self.assertFalse(skipped)
-        self.assertEqual(set(files), {'charts/enmaas/values.yaml', 'README.md', 'example.env', '.github/workflows/test.yml'})
+        self.assertEqual(set(files), {'charts/enmaas/values.yaml', 'README.md', 'example.env'})
+        self.assertNotIn('.github/workflows/test.yml', files)
         self.assertIn(NEW, files['charts/enmaas/values.yaml'])
         self.assertIn(f'OTHER=quay.io/example/other@{OLD}', files['example.env'])
         self.assertIn(f'`{NEW}`', files['README.md'])
         # A planning failure or dry run must never change tracked files.
         self.assertEqual((self.root / 'charts/enmaas/values.yaml').read_text(), CATALOG)
+
+    def test_workflows_are_excluded_even_when_only_matching_reference(self):
+        original = f'image: {REPO}@{OLD}\n'
+        self.track('.github/workflows/nested/test.yaml', original)
+        files, changes, skipped = self.plan()
+        self.assertEqual((files, changes, len(skipped)), ({}, [], 1))
+        self.assertEqual((self.root / '.github/workflows/nested/test.yaml').read_text(), original)
+
+    def test_publisher_uses_builtin_token_and_excludes_workflows(self):
+        workflow = u.yaml.safe_load((MODULE.parents[2] / '.github/workflows/image-refresh.yml').read_text())
+        steps = workflow['jobs']['refresh']['steps']
+        publisher = next(step for step in steps if 'create-pull-request@' in step.get('uses', ''))
+        self.assertEqual(publisher['with']['token'], '${{ github.token }}')
+        assets = next(step for step in steps if step.get('id') == 'assets')
+        self.assertIn(':(exclude).github/workflows/**', assets['run'])
+        self.assertNotIn('IMAGE_UPDATE_TOKEN', str(workflow))
 
     def test_updates_companion_revision_and_is_idempotent(self):
         self.track('scripts/pricetag/install.py', f"PRAXIS_IMAGE = '{REPO}@{OLD}'\nPRAXIS_REVISION = '{'d'*40}'\n")

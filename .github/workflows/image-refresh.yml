@@ -81,21 +81,13 @@ jobs:
           delimiter="$(python3 -c 'import uuid; print(uuid.uuid4().hex)')"
           {
             echo "paths<<$delimiter"
-            git ls-files
+            git ls-files -- . ':(exclude).github/workflows/**'
             echo "$delimiter"
           } >> "$GITHUB_OUTPUT"
-      - name: Check workflow update permissions
-        env:
-          HAS_IMAGE_UPDATE_TOKEN: ${{ secrets.IMAGE_UPDATE_TOKEN != '' }}
-        run: |
-          if [ "$HAS_IMAGE_UPDATE_TOKEN" != 'true' ] && [ -n "$(git diff --name-only -- .github/workflows/)" ]; then
-            echo '::error::Workflow image pins changed. Configure an appropriately scoped IMAGE_UPDATE_TOKEN with repository contents, pull-request, and workflow write access (classic PAT: workflow scope) before rerunning.'
-            exit 1
-          fi
       - name: Create or update aggregate pull request
         uses: peter-evans/create-pull-request@271a8d0340265f705b14b6d32b9829c1cb33d45e # v7.0.8
         with:
-          token: ${{ secrets.IMAGE_UPDATE_TOKEN || github.token }}
+          token: ${{ github.token }}
           branch: automation/quay-image-digests
           base: main
           title: 'chore: refresh Quay image digests'

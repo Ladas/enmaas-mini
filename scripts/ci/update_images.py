@@ -140,6 +140,8 @@ def plan(root, catalog, resolver=resolve):
     tracked = subprocess.check_output(['git', '-C', str(root), 'ls-files', '-z']).decode().split('\0')
     originals = {}
     for name in filter(None, tracked):
+        if name.startswith('.github/workflows/'):
+            continue  # Image updates must never modify workflow definitions.
         path = root / name
         if path.is_symlink() or not path.is_file():
             continue

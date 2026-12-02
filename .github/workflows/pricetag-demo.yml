@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/pricetag-demo.yml'
+      - 'scripts/ci/image_ref.py'
       - 'scripts/pricetag/**'
       - 'scripts/common/**'
       - 'scripts/remote-gateway/**'
@@ -14,6 +15,7 @@ on:
     branches: [main]
     paths:
       - '.github/workflows/pricetag-demo.yml'
+      - 'scripts/ci/image_ref.py'
       - 'scripts/pricetag/**'
       - 'scripts/common/**'
       - 'scripts/remote-gateway/**'
@@ -139,16 +141,10 @@ jobs:
           done
           sudo python3 tests/pricetag/metering-unit.py --source "$RUNNER_TEMP/metering"
           sudo python3 scripts/pricetag/build-metering --source "$RUNNER_TEMP/metering" --revision "$metering" --tag localhost/metering:demo-ci
-          # MaaS is always the published enmaas-api image and Praxis is the
-          # public redhat-et mirror. Both digests are pinned here, visibly
-          # and immutably in this workflow, and compared textually against
-          # the installer constants: CI fails rather than silently following
-          # an install.py change that points at a different digest, and no
-          # repository Python is imported to perform the comparison.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
-          grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
+          # Read literal digest pins from the installer without importing it.
+          # Image refreshes update that source; workflow definitions stay fixed.
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
+          praxis="$(python3 scripts/ci/image_ref.py PRAXIS_IMAGE)"
           sudo podman pull "$maas"
           sudo podman pull "$praxis"
           # Both pins are linux/amd64 images; assert the pulled manifests
@@ -159,14 +155,9 @@ jobs:
           test "$(sudo podman image inspect "$praxis" --format '{{.Architecture}}')" = amd64
       - name: Deploy and test the demo with mock inference
         run: |
-          # The same digest pins as the previous step, restated visibly here:
-          # step-local shell variables cannot be rewritten by earlier steps,
-          # and the textual comparisons fail at the point of use if the
-          # installer constants drift from the workflow pins.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          praxis=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
-          grep -qF "PRAXIS_IMAGE = '$praxis'" scripts/pricetag/install.py
+          # Resolve the current installer pins again at the point of use.
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
+          praxis="$(python3 scripts/ci/image_ref.py PRAXIS_IMAGE)"
           sudo env PRAXIS_IMAGE="$praxis" \
             python3 tests/pricetag/routing-image.py
           sudo env PLAYWRIGHT_BROWSERS_PATH="$RUNNER_TEMP/playwright-browsers" \

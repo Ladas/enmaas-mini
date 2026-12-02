@@ -5,6 +5,8 @@ on:
     paths:
       - .github/workflows/pricetag-images.yml
       - configs/pricetag/Containerfile.metering
+      - scripts/ci/image_ref.py
+      - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
   push:
@@ -12,6 +14,8 @@ on:
     paths:
       - .github/workflows/pricetag-images.yml
       - configs/pricetag/Containerfile.metering
+      - scripts/ci/image_ref.py
+      - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
       - tests/pricetag/component-images.py
   workflow_dispatch:
@@ -68,12 +72,8 @@ jobs:
       - name: Test the metering image with the pinned MaaS image and PostgreSQL
         run: |
           set -euo pipefail
-          # The MaaS digest is pinned visibly in this workflow and compared
-          # textually against the installer constant — no repository Python
-          # is imported — so CI fails rather than silently following an
-          # install.py change that points at a different digest.
-          maas=quay.io/redhat-et/enmaas-api@sha256:fb8e02ab32223ca91507b112e8aa21b5281445100c7ce2023d06065c70a3ac82
-          grep -qF "PUBLISHED_MAAS_IMAGE = '$maas'" scripts/pricetag/install.py
+          # Read the installer's immutable MaaS pin without importing it.
+          maas="$(python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE)"
           sudo podman pull "$maas"
           # Mirror the metering image's checks: the MaaS digest must resolve
           # to the linux/amd64 image this job builds and tests against.
