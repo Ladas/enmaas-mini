@@ -82,7 +82,7 @@ sudo dnf install -y podman python3 python3-pyyaml openssl policycoreutils-python
 sudo scripts/all-in-one/install --prepare
 ```
 
-The command validates RHEL 9, SELinux enforcing, cgroups v2, Podman 4.6 or
+The command validates RHEL 9/10, SELinux enforcing, cgroups v2, Podman 4.6 or
 newer, and the host architecture. It creates or validates `praxis-svc`, its
 subordinate IDs, private home, and systemd lingering.
 

@@ -4,7 +4,7 @@
 > accounts on one trusted RHEL host.
 
 One administrator-managed Praxis gateway serves users who have separate
-accounts on the same private RHEL 9 server. Users can use the configured
+accounts on the same private RHEL 9/10 server. Users can use the configured
 model providers, but cannot read provider credentials or change gateway
 policy.
 
@@ -16,7 +16,7 @@ flowchart LR
     U1[User Alice]
     U2[User Bob]
 
-    subgraph RHEL[Private RHEL 9 server]
+    subgraph RHEL[Private RHEL 9/10 server]
         C[Root-owned configuration and Quadlets]
         S[Locked praxis-svc account]
         M[systemd user manager]
@@ -190,7 +190,7 @@ these plaintext listeners. JWT validation alone does not add per-user quotas.
 
 ### How the persistent service runs
 
-RHEL 9 is the host operating system. The installer pulls the pinned Praxis
+RHEL 9/10 is the host operating system. The installer pulls the pinned Praxis
 application image from Quay and runs it rootless as `praxis-svc`; the image
 does not replace the RHEL host.
 
