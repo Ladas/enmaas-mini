@@ -22,7 +22,7 @@ jobs:
           persist-credentials: false
       - run: |
           sudo apt-get update
-          sudo apt-get install -y python3-yaml openssl
+          sudo apt-get install -y python3-yaml openssl zsh
           python3 -m unittest discover -s tests/external-services/unit
           python3 tests/pricetag/install.py
           python3 tests/pricetag/install-orchestration.py
