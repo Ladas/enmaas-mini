@@ -61,14 +61,11 @@ assert 'prepare' not in sys.modules
                       (ROOT / 'docs/quickstarts/remote-gateway-pricetag/manual.md').read_text())
         self.assertNotIn('MAAS_IMAGE', job['env'])
         test_step = next(step for step in job['steps'] if 'component-images.py' in str(step))
-        # The workflow pins the digest visibly, compares it textually with
-        # the installer constant, and runs the component test on exactly
-        # that reference — no repository Python is imported to check the pin.
-        # Assert on the raw run block: the dict repr escapes the quotes the
-        # textual comparison is required to carry.
+        # CI reads the installer's immutable pin without importing it, so
+        # future digest refreshes never need to edit workflow definitions.
         run_block = test_step['run']
-        self.assertIn(installer.PUBLISHED_MAAS_IMAGE, run_block)
-        self.assertIn("grep -qF \"PUBLISHED_MAAS_IMAGE = '$maas'\"", run_block)
+        self.assertIn('python3 scripts/ci/image_ref.py PUBLISHED_MAAS_IMAGE', run_block)
+        self.assertNotIn('maas=quay.io/', run_block)
         self.assertIn('--maas-image "$maas"', run_block)
         publish = next(step for step in job['steps'] if step.get('name') == 'Publish tested metering image')
         for condition in (job['environment'], publish['if']):
