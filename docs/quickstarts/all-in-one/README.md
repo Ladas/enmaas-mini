@@ -70,7 +70,7 @@ need subject-keyed state before that identity can receive an individual limit.
 
 For Qwen with optional cloud providers, follow these steps:
 
-1. [Install vLLM and Praxis](../common/vllm.md); use Valkey for persistent quotas.
+1. [Install vLLM and Praxis](../common/vllm.md) (RHEL 9 only); use Valkey for persistent quotas.
 2. [Configure providers and unified models](../common/providers.md). Start with
    Qwen alone; add cloud providers independently when ready.
 3. [Create ordinary user logins](accounts.md), unless already created during VM setup.

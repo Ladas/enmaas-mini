@@ -18,7 +18,7 @@ ssh -t "${SSH_OPTIONS[@]}" "$RHEL_HOST" 'bash -l'
 ```
 
 In that administrator SSH session (RHEL 10's default `nodejs` is already 22,
-+so the module switch runs only on RHEL 9): 
+so the module switch runs only on RHEL 9):
 
 ```console
 cd ~/secure-single-server-deploy

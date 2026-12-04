@@ -5,6 +5,8 @@ native amd64/arm64, sudo access, SELinux enforcing and cgroups v2. No Git
 checkout is needed on RHEL. Do not deploy both scenarios on the same host.
 The workstation needs Python 3.9+, OpenSSL and SSH/SCP. Keep issuer and TLS
 private keys in administrator-only storage, outside the checkout.
+RHEL 10 supports the external-provider gateway; local Qwen still requires
+RHEL 9 x86_64.
 
 ## 1. Prepare administrator material
 
@@ -68,6 +70,8 @@ sudo scripts/common/secret-set valkey v1 --generate
 Choose **one** initial provider configuration.
 
 ### Local Qwen (CPU or GPU)
+
+Requires RHEL 9 x86_64: the vLLM installer refuses RHEL 10.
 
 ```console
 PROVIDER_ARGS=(--vllm)
