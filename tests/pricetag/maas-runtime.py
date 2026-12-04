@@ -221,7 +221,10 @@ class HTTPSProfile(unittest.TestCase):
                     self.assertIn('SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt', units['gateway'])
                     self.assertIn('SSL_CERT_DIR=/etc/pricetag-maas-ca', units['gateway'])
                     self.assertIn(':/etc/pricetag-maas-tls:ro', units['maas'])
-                    ca_mount = f'Volume={deploy / CA_DIR / "ca.pem"}:/etc/pricetag-maas-ca/ca.pem:ro\n'
+                    ca_mount = (
+                        f'Volume={deploy / CA_DIR / "ca.pem"}'
+                        ':/etc/pricetag-maas-ca/ca.pem:ro\n'
+                    )
                     for consumer in ('gateway', 'metering'):
                         self.assertIn(ca_mount, units[consumer])
                     self.assertEqual((deploy / TLS_DIR / 'server.key').stat().st_mode & 0o777, 0o640)
