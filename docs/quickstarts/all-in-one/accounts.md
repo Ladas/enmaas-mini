@@ -17,11 +17,12 @@ scp "${SSH_OPTIONS[@]}" "$USER_PUBLIC_KEY" "$RHEL_HOST:~/praxis-user.pub" &&
 ssh -t "${SSH_OPTIONS[@]}" "$RHEL_HOST" 'bash -l'
 ```
 
-In that administrator SSH session:
+In that administrator SSH session (RHEL 10's default `nodejs` is already 22,
+so the module switch runs only on RHEL 9):
 
 ```console
 cd ~/secure-single-server-deploy
-sudo dnf module switch-to -y nodejs:22
+if [[ $(rpm -E %rhel) = 9 ]]; then sudo dnf module switch-to -y nodejs:22; fi
 sudo dnf install -y nodejs npm git python3 openssh-clients policycoreutils
 sudo scripts/common/harness-user --user praxis-user \
   --ssh-public-key "$HOME/praxis-user.pub"

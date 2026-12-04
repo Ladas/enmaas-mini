@@ -498,7 +498,7 @@ scp -o IdentitiesOnly=yes -o ForwardAgent=no -i "$SSH_KEY" \
   "${SSH_KEY}.pub" "$RHEL_HOST:~/praxis-user.pub" &&
 ssh -o IdentitiesOnly=yes -o ForwardAgent=no -i "$SSH_KEY" "$RHEL_HOST" \
   'cd ~/secure-single-server-deploy &&
-   sudo dnf module switch-to -y nodejs:22 &&
+   if [[ $(rpm -E %rhel) = 9 ]] ; then sudo dnf module switch-to -y nodejs:22 ; fi &&
    sudo dnf install -y nodejs npm git python3 openssh-clients policycoreutils &&
    sudo scripts/common/harness-user --user praxis-user --ssh-public-key "$HOME/praxis-user.pub"' \
   || printf 'User setup failed; inspect the error before continuing.\n'
