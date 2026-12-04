@@ -14,7 +14,7 @@ flowchart LR
     W[Local workspace and tools]
     H --- W
   end
-  subgraph RHEL[RHEL 9 server]
+  subgraph RHEL[RHEL 9/10 server]
     subgraph Praxis[Rootless Praxis service]
       T[HTTPS :8443]
       J[JWT validation policy]

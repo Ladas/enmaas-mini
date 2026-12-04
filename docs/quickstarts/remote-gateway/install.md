@@ -1,6 +1,6 @@
 # Install the remote gateway
 
-Run workstation commands from a reviewed checkout. The server needs RHEL 9,
+Run workstation commands from a reviewed checkout. The server needs RHEL 9/10,
 native amd64/arm64, sudo access, SELinux enforcing and cgroups v2. No Git
 checkout is needed on RHEL. Do not deploy both scenarios on the same host.
 The workstation needs Python 3.9+, OpenSSL and SSH/SCP. Keep issuer and TLS
