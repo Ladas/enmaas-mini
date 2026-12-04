@@ -15,6 +15,7 @@ elif [[ "$#" != 0 ]]; then
 fi
 [[ -f "${DEPLOY_DIR}/bootstrap.json" ]] || die 'run scripts/pricetag/prepare.py first'
 [[ -s "${DEPLOY_DIR}/m2m-secret" ]] || die 'MaaS/PriceTag shared secret is missing; prepare a fresh deployment'
+python3 "${SCRIPT_DIR}/maas-ready.py" --check-transport
 uid="$(service_uid)"
 units="/etc/containers/systemd/users/${uid}"
 install -d -m 0755 "${units}"
@@ -132,7 +133,7 @@ maas_state="$(as_service systemctl --user show pricetag-maas.service --property=
   die 'could not inspect the existing MaaS service'
 case "${maas_state}" in
   active|activating|reloading)
-    # A previous invocation may still be migrating. Wait for its HTTP server
+    # A previous invocation may still be migrating. Wait for its configured listener
     # before replacing it; a timeout must not interrupt that migration.
     python3 "${SCRIPT_DIR}/maas-ready.py" --health-only ;;
   inactive|failed) ;;
@@ -151,7 +152,7 @@ admin_dir="$(<"${DEPLOY_DIR}/admin-directory")"
 install -d -m 0700 "${admin_dir}"
 if [[ ! -f "${admin_dir}/admin.key" ]]; then
   python3 "${SCRIPT_DIR}/maas-key" create --subject admin --admin --name admin \
-    --url http://127.0.0.1:18086 --output "${admin_dir}/admin.key"
+    --output "${admin_dir}/admin.key"
 fi
 as_service systemctl --user restart pricetag-metering.service
 as_service podman run --rm --network pricetag-private "${PROBE_IMAGE}" python3 -c '

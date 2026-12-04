@@ -197,7 +197,8 @@ def parse_args(argv=None):
     p.add_argument('--pricetag-messages-url', help=argparse.SUPPRESS)
     p.add_argument('--pricetag-openai-url', help=argparse.SUPPRESS)
     p.add_argument('--monthly-usd', type=int, default=5, help='default per-user monthly USD allowance; default 5')
-    p.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem')
+    p.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for Praxis ingress')
+    p.add_argument('--maas-tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for the internal MaaS service')
     p.add_argument('--oidc-config', type=Path, help='private JSON file for external OIDC login')
     p.add_argument('--maas-database-url-file', type=Path,
                    help='private URL file for the existing external maas database')
@@ -344,6 +345,8 @@ def parse_args(argv=None):
             setattr(args, component + '_revision', expected)
         if not re.fullmatch(r'[0-9a-f]{40}', getattr(args, component + '_revision')):
             p.error('--' + component + '-revision must be a full lowercase Git commit SHA')
+    if args.maas_tls_bundle and args.metering_revision == METERING_COMMIT:
+        p.error('--maas-tls-bundle requires a PriceTag build that supports MAAS_API_CA_FILE')
     args.provider = list(dict.fromkeys(args.provider))
     return args
 
@@ -469,9 +472,14 @@ def install(args):
             raise ValueError('This metering revision has no OIDC handler; select the tested source-build candidate')
         from oidc_config import load as load_oidc
         load_oidc(args.oidc_config, f'https://{args.hostname}:8443')
-    if args.tls_bundle is not None:
+    if args.tls_bundle or args.maas_tls_bundle:
         from tls_bundle import validate as validate_tls_bundle
-        validate_tls_bundle(args.tls_bundle, args.hostname)
+        from tls_bundle import validate_maas_bundle
+        from maas_transport import MAAS_HOST
+        if args.tls_bundle:
+            validate_tls_bundle(args.tls_bundle, args.hostname)
+        if args.maas_tls_bundle:
+            validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)
     preflight(args.mode)
     helper = provider_module()
     stage(1, 'Validate provider setup')
@@ -517,6 +525,8 @@ def install(args):
         command += ['--oidc-config', args.oidc_config]
     if args.tls_bundle is not None:
         command += ['--tls-bundle', args.tls_bundle]
+    if args.maas_tls_bundle is not None:
+        command += ['--maas-tls-bundle', args.maas_tls_bundle]
     if not args.sample_users:
         command += ['--no-sample-users']
     if args.mode == 'mock':
