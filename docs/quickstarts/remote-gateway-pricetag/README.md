@@ -11,8 +11,8 @@ authentication, routing and current boundaries.
 [External sign-in and supplied TLS](external-auth.md) covers optional OIDC
 configuration, identity registration and certificate requirements.
 
-**Needs:** a fresh RHEL 9.6 x86_64 host with sudo, outbound HTTPS, and inbound
-SSH/8443 from your IP; Git, Python 3 and OpenCode on your workstation.
+**Needs:** a fresh RHEL 9.6 or 10.3 x86_64 host with sudo, outbound HTTPS, and
+inbound SSH/8443 from your IP; Git, Python 3 and OpenCode on your workstation.
 The tested VM has 8 vCPUs, 32 GiB RAM and 150 GiB disk. No GPU is needed.
 
 > The default published images include the administration, user-key, quota and
