@@ -1,8 +1,8 @@
 # Management demo on RHEL
 
-**Mock demo:** use a dedicated benchmark VM. This branch's UI tests target the
-latest-upstream source candidate; published defaults still contain the previous
-account/key UI. All inference is synthetic; no real provider credentials are needed.
+**Mock demo:** use a dedicated benchmark VM. The published images include the
+account/key UI exercised by this demo. All inference is synthetic; no real
+provider credentials are needed.
 
 ## Install on a fresh benchmark host
 

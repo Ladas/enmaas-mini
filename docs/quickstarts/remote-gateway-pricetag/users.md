@@ -6,8 +6,7 @@ for inference: admin is quota-exempt.
 
 **Administration → Users** manages identities and manager relationships;
 **User quota** manages per-user USD overrides; **User keys** issues onboarding keys.
-**My usage → API keys** manages personal keys in the source candidate.
-The previous published release calls this **My keys**. The commands below use service APIs.
+**My usage → API keys** manages personal keys. The commands below use service APIs.
 
 ## Open the management session
 

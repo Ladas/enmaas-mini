@@ -1,9 +1,9 @@
 # Management CLI and API
 
 Use **Administration** for admin operations and **My usage → API keys** for personal
-key operations in the source candidate. The previous published release uses **My keys**.
-For automation, `scripts/pricetag/manage` calls the private loopback API with the
-host's protected service credential. It does not print credentials or response
+key operations. For automation, `scripts/pricetag/manage` calls the private
+loopback API with the host's protected service credential. It does not print
+credentials or response
 bodies, and it refuses to overwrite response files.
 
 ## Prepare workstation administrator access

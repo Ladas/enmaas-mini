@@ -8,6 +8,9 @@ from tls_bundle import validate_maas_pair
 
 DEPLOY = Path('/etc/praxis-pricetag')
 MAAS_HOST = 'pricetag-maas'
+# Every client name used by the managed MaaS transport; the generated bundle
+# must carry all three as SANs. validate_maas_pair() handshakes each one.
+MAAS_TLS_NAMES = (MAAS_HOST, 'localhost', '127.0.0.1')
 LOOPBACK = '127.0.0.1:18086'
 VALIDATE_PATH = '/internal/v1/api-keys/validate'
 TLS_DIR = 'maas-tls'

@@ -2,8 +2,8 @@
 
 Start with the [quickstart](README.md). Use synthetic providers on a dedicated
 host for budget-exhaustion tests; real-provider requests incur charges.
-Use the [latest-upstream source candidate](images.md) for the account and key
-screens described below. The previous published release has different personal-key navigation.
+The published images include the account and key screens described below; see
+[image selection](images.md) to rebuild the reviewed source instead.
 Provider/model routing is configured through the CLI; the optional provider editor
 is not included.
 

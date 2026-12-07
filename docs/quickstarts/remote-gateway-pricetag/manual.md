@@ -188,10 +188,11 @@ and refuses unverified private HTTP MaaS validation, so `--maas-tls-bundle
 
 The pinned revision is
 `20fa70499a0b02e49d0d54abae99854c77760e7c`, which supports `MAAS_API_CA_FILE`.
-Source mode can select it explicitly with `--image-mode source
---metering-revision 20fa70499a0b02e49d0d54abae99854c77760e7c`. The installer
-refuses `--maas-tls-bundle` for any revision not verified to support the
-`MAAS_API_CA_FILE` contract.
+Source mode defaults to this revision; select it with `--image-mode source` and
+add `--maas-tls-bundle`. A branch head is not verified for this contract, so
+`--metering-branch` is accepted only when its head is on the installer's
+verified list. The installer refuses `--maas-tls-bundle` for any revision not
+verified to support the `MAAS_API_CA_FILE` contract.
 
 Supply a dedicated MaaS server bundle in a protected, root-owned directory.
 
