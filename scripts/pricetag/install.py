@@ -1,7 +1,6 @@
 #!/usr/bin/env python3
 """Install the pinned gateway, MaaS and PriceTag on a fresh RHEL host."""
 import argparse
-import contextlib
 import fcntl
 import importlib.machinery
 import importlib.util
@@ -182,8 +181,7 @@ def preflight(mode, metering_revision=None, maas_tls_bundle=None, maas_tls_self_
     # The pinned PriceTag revisions include the auth/TLS hardening from
     # pricetag-metering PR #170 and refuse unverified private HTTP MaaS
     # validation, so the verified listener must be configured before any host
-    # change rather than failing once the services start. A pre-issued bundle
-    # or the generated proof-of-concept bundle both satisfy the requirement.
+    # change rather than failing once the services start.
     if metering_revision in TLS_CAPABLE_METERING_REVISIONS and maas_tls_bundle is None \
             and not maas_tls_self_signed:
         raise ValueError('--maas-tls-bundle is required (or --maas-tls-self-signed with '
@@ -196,6 +194,77 @@ def preflight(mode, metering_revision=None, maas_tls_bundle=None, maas_tls_self_
         raise ValueError('existing provider inputs; use the manual setup steps to resume')
     if CACHE.is_symlink() or (CACHE.exists() and (CACHE.stat().st_uid != 0 or CACHE.stat().st_mode & 0o022)):
         raise ValueError('source cache must be root-owned and not group/world writable')
+
+
+def validate_private_bundle(bundle):
+    """Require a local MaaS bundle to be root-owned, private and regular."""
+    info = bundle.lstat()
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+        raise ValueError('MaaS TLS bundle must be a root-owned, private directory')
+    for name in ('server.pem', 'server.key', 'ca.pem'):
+        path = bundle / name
+        if path.is_symlink() or not path.is_file():
+            raise ValueError(f'MaaS TLS bundle is missing a regular {name}')
+        info = path.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError(f'MaaS TLS {name} must be root-owned and private')
+
+
+def validate_deployed_maas_bundle(bundle):
+    """Confirm prepare.py copied the generated bundle byte-for-byte."""
+    from maas_transport import CA_DIR, TLS_DIR
+    validate_private_bundle(bundle)
+    for source, destination in ((bundle / 'server.pem', DEPLOY / TLS_DIR / 'server.pem'),
+                                (bundle / 'server.key', DEPLOY / TLS_DIR / 'server.key'),
+                                (bundle / 'ca.pem', DEPLOY / CA_DIR / 'ca.pem')):
+        if source.is_symlink() or not source.is_file() or destination.is_symlink() \
+                or not destination.is_file():
+            raise ValueError(f'prepared MaaS TLS file is missing or invalid: {destination}')
+        info = destination.lstat()
+        if info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError(f'prepared MaaS TLS file is not root-owned and private: {destination}')
+        if source.read_bytes() != destination.read_bytes():
+            raise ValueError(f'prepare.py changed the MaaS TLS bundle: {destination}')
+    for directory in (DEPLOY / TLS_DIR, DEPLOY / CA_DIR):
+        info = directory.lstat()
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
+            raise ValueError(f'prepared MaaS TLS directory is not private: {directory}')
+
+
+def mock_maas_bundle(hostname=None):
+    """Create a temporary mock MaaS bundle after the install is confirmed."""
+    from maas_transport import MAAS_HOST
+    try:
+        staging = Path(tempfile.mkdtemp(prefix='pricetag-maas-tls-', dir='/run'))
+    except OSError as error:
+        raise ValueError(f'could not create mock MaaS TLS staging under /run: {error}') from error
+    try:
+        info = staging.lstat()
+        if (not stat.S_ISDIR(info.st_mode) or info.st_uid != 0
+                or info.st_mode & 0o077 or info.st_mode & 0o700 != 0o700):
+            raise ValueError('mock MaaS TLS staging directory is not private')
+        bundle = staging / 'maas-tls'
+        names = [MAAS_HOST, 'localhost', '127.0.0.1']
+        if hostname and hostname not in names:
+            names.append(hostname)
+        command = [ROOT / 'scripts/remote-gateway/credentials', 'lab-tls',
+                   '--directory', bundle, '--hostname', MAAS_HOST]
+        for name in names[1:]:
+            command += ['--alt-hostname', name]
+        run(command, label='Generating mock MaaS TLS bundle')
+        key = bundle / 'server-key.pem'
+        if key.exists():
+            destination = bundle / 'server.key'
+            if destination.exists():
+                raise ValueError('generated MaaS TLS bundle contains two server keys')
+            # Link then unlink so an existing destination is never overwritten.
+            os.link(key, destination)
+            key.unlink()
+        validate_private_bundle(bundle)
+    except BaseException:
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+    return staging, bundle
 
 
 def verify_metering_tree(revision):
@@ -246,7 +315,7 @@ def parse_args(argv=None):
     p.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for Praxis ingress')
     p.add_argument('--maas-tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem for the internal MaaS service')
     p.add_argument('--maas-tls-self-signed', action='store_true',
-                   help='generate a self-signed internal MaaS TLS bundle during installation (proof of concept)')
+                   help='mock mode: create a temporary local MaaS TLS bundle under /run')
     p.add_argument('--oidc-config', type=Path, help='private JSON file for external OIDC login')
     p.add_argument('--maas-database-url-file', type=Path,
                    help='private URL file for the existing external maas database')
@@ -287,8 +356,6 @@ def parse_args(argv=None):
         p.error('provide --hostname with a valid IPv4 or DNS name')
     if not 1 <= args.monthly_usd <= 10000:
         p.error('--monthly-usd must be 1–10000')
-    if args.maas_tls_self_signed and args.mode != 'mock':
-        p.error('--maas-tls-self-signed is only supported with --mode mock (proof-of-concept)')
     if args.maas_database_url_file is not None or args.metering_database_url_file is not None:
         if args.maas_database_url_file is None or args.metering_database_url_file is None:
             p.error('external databases require both --maas-database-url-file and --metering-database-url-file')
@@ -386,12 +453,18 @@ def parse_args(argv=None):
             p.error('--' + component + '-revision must be a full lowercase Git commit SHA')
     if args.image_mode == 'source' and args.metering_revision not in TRUSTED_METERING_TREES:
         p.error('source mode builds only reviewed PriceTag revisions with a trusted tree')
-    if args.maas_tls_bundle and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
-        p.error('--maas-tls-bundle requires a PriceTag revision that supports MAAS_API_CA_FILE')
+    if args.maas_tls_self_signed and args.mode != 'mock':
+        p.error('--maas-tls-self-signed is only supported with --mode mock')
     if args.maas_tls_bundle and args.maas_tls_self_signed:
         p.error('--maas-tls-bundle and --maas-tls-self-signed are mutually exclusive')
-    if args.maas_tls_self_signed and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
-        p.error('--maas-tls-self-signed requires a PriceTag revision that supports MAAS_API_CA_FILE')
+    if (args.maas_tls_bundle or args.maas_tls_self_signed) \
+            and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
+        p.error('MaaS TLS requires a PriceTag revision that supports MAAS_API_CA_FILE')
+    if (args.mode == 'mock' and not args.plan and args.maas_tls_bundle is None
+            and args.metering_revision in TLS_CAPABLE_METERING_REVISIONS):
+        # Mock runs bootstrap a local bundle; parsing without --plan therefore
+        # yields the same effective TLS contract as the CLI entry point.
+        args.maas_tls_self_signed = True
     args.provider = list(dict.fromkeys(args.provider))
     return args
 
@@ -475,120 +548,6 @@ def acquire_images(args, arch):
     return images
 
 
-def validate_private_bundle(bundle):
-    """Require the generated bundle to stay root-owned and inaccessible to others."""
-    info = bundle.lstat()
-    if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
-        raise ValueError('generated MaaS TLS bundle is not a private root-owned directory')
-    for path in (bundle / 'server.key', bundle / 'server.pem', bundle / 'ca.pem'):
-        info = path.lstat()
-        if not stat.S_ISREG(info.st_mode):
-            raise ValueError(f'generated MaaS TLS bundle is not a regular file: {path}')
-        if info.st_uid != 0:
-            raise ValueError(f'generated MaaS TLS bundle is not root-owned: {path}')
-        if info.st_mode & 0o077:
-            raise ValueError(f'generated MaaS TLS bundle is not private: {path}')
-
-
-def remove_deployed_maas_bundle():
-    """Remove a generated bundle copied by prepare.py before services start."""
-    from maas_transport import CA_DIR, TLS_DIR
-    for path in (DEPLOY / TLS_DIR / 'server.pem', DEPLOY / TLS_DIR / 'server.key',
-                 DEPLOY / CA_DIR / 'ca.pem'):
-        try:
-            path.unlink()
-        except FileNotFoundError:
-            pass
-        except OSError as error:
-            print(f'warning: could not remove generated MaaS TLS file {path}: {error}',
-                  file=sys.stderr)
-    for directory in (DEPLOY / TLS_DIR, DEPLOY / CA_DIR):
-        try:
-            directory.rmdir()
-        except OSError:
-            pass
-
-
-def validate_deployed_maas_bundle(bundle):
-    """Confirm prepare.py copied the generated bundle unchanged and safely."""
-    from maas_transport import CA_DIR, TLS_DIR
-    deployed = ((bundle / 'server.pem', DEPLOY / TLS_DIR / 'server.pem'),
-                (bundle / 'server.key', DEPLOY / TLS_DIR / 'server.key'),
-                (bundle / 'ca.pem', DEPLOY / CA_DIR / 'ca.pem'))
-    for source, path in deployed:
-        try:
-            info = path.lstat()
-        except OSError:
-            raise RuntimeError(
-                f'prepare.py did not install the generated MaaS TLS bundle: {path}') from None
-        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0:
-            raise RuntimeError(
-                f'generated MaaS TLS deployment is not a root-owned regular file: {path}')
-        if info.st_mode & 0o077:
-            raise RuntimeError(
-                f'generated MaaS TLS deployment has unsafe permissions: {path}')
-        if source.read_bytes() != path.read_bytes():
-            raise RuntimeError(
-                f'prepare.py changed the generated MaaS TLS bundle: {path}')
-
-
-@contextlib.contextmanager
-def generated_maas_bundle():
-    """Create and validate a self-signed MaaS bundle, then remove its staging copy."""
-    from maas_transport import MAAS_TLS_NAMES
-    from tls_bundle import validate_maas_bundle
-    # /run is a root-owned, non-persistent directory on the target host. The
-    # bundle contains a private key and only has to survive until prepare.py
-    # copies it into the protected deployment directory. validate_maas_bundle
-    # handshakes every name in MAAS_TLS_NAMES, so a missing SAN fails before
-    # installation rather than at runtime.
-    try:
-        staging = Path(tempfile.mkdtemp(prefix='pricetag-maas-tls-', dir='/run'))
-    except OSError as error:
-        raise ValueError(f'could not create MaaS TLS staging directory under /run: {error}') from error
-    failure = None
-    interrupted = False
-    phase = {'started': False}
-    try:
-        info = staging.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
-            raise ValueError('generated MaaS TLS staging directory is not root-owned and private')
-        bundle = staging / 'maas-tls'
-        alt_names = [item for name in MAAS_TLS_NAMES[1:]
-                     for item in ('--alt-hostname', name)]
-        run([ROOT / 'scripts/remote-gateway/credentials', 'lab-tls', '--directory', bundle,
-             '--hostname', MAAS_TLS_NAMES[0], *alt_names],
-            label='Generating self-signed MaaS TLS bundle')
-        legacy_key = bundle / 'server-key.pem'
-        canonical_key = bundle / 'server.key'
-        if legacy_key.exists():
-            legacy_key.rename(canonical_key)
-        elif not canonical_key.exists():
-            raise ValueError('credentials lab-tls did not produce a MaaS server key')
-        for name in MAAS_TLS_NAMES:
-            validate_maas_bundle(bundle, name)
-        validate_private_bundle(bundle)
-        yield bundle, phase
-    except Exception as error:
-        failure = error
-        if not phase['started']:
-            remove_deployed_maas_bundle()
-        raise
-    except BaseException:
-        interrupted = True
-        if not phase['started']:
-            remove_deployed_maas_bundle()
-        raise
-    finally:
-        try:
-            shutil.rmtree(staging)
-        except OSError as error:
-            if failure is None and not interrupted:
-                raise RuntimeError(
-                    f'could not remove generated MaaS TLS staging directory: {staging}') from error
-            print(f'warning: could not remove generated MaaS TLS staging directory: {staging}',
-                  file=sys.stderr)
-
 
 def install(args):
     sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
@@ -608,10 +567,10 @@ def install(args):
     print('  PriceTag   ' + (METERING_IMAGE if args.image_mode == 'source' else args.metering_image))
     if args.image_mode == 'source':
         print('  PriceTag ref ' + args.metering_revision)
-    if args.maas_tls_self_signed:
-        print('  MaaS TLS   self-signed (generated at install)')
-    elif args.maas_tls_bundle:
+    if args.maas_tls_bundle:
         print('  MaaS TLS   ' + str(args.maas_tls_bundle))
+    elif getattr(args, 'maas_tls_self_signed', False):
+        print('  MaaS TLS   local bundle generated after confirmation')
     print('  Users      ' + ('admin, alice, bob' if args.sample_users else 'admin only'))
     print(f'  Budget     ${args.monthly_usd}/month per ordinary user')
     print('\n  1. Validate provider setup   4. Import images')
@@ -633,30 +592,51 @@ def install(args):
             raise ValueError('This metering revision has no OIDC handler; select the tested source-build candidate')
         from oidc_config import load as load_oidc
         load_oidc(args.oidc_config, f'https://{args.hostname}:8443')
-    if args.tls_bundle or (args.maas_tls_bundle and not args.maas_tls_self_signed):
+    if args.tls_bundle or args.maas_tls_bundle:
         from tls_bundle import validate as validate_tls_bundle
         from tls_bundle import validate_maas_bundle
         from maas_transport import MAAS_HOST
         if args.tls_bundle:
             validate_tls_bundle(args.tls_bundle, args.hostname)
-        if args.maas_tls_bundle and not args.maas_tls_self_signed:
+        if args.maas_tls_bundle:
+            if args.maas_tls_bundle.exists():
+                validate_private_bundle(args.maas_tls_bundle)
             validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)
-    preflight(args.mode, args.metering_revision, args.maas_tls_bundle, args.maas_tls_self_signed)
+    preflight(args.mode, args.metering_revision, args.maas_tls_bundle,
+              getattr(args, 'maas_tls_self_signed', False))
     helper = provider_module()
     stage(1, 'Validate provider setup')
     prepared = collect_providers(args, helper)
     print('\nSetup validated. Ready to install the configuration above.')
     if not args.yes and input('Install on this host? Type install: ').strip() != 'install':
         raise ValueError('installation cancelled')
-    if args.maas_tls_self_signed:
-        with generated_maas_bundle() as (bundle, phase):
-            preflight(args.mode, args.metering_revision, bundle, True)
-            return _install_host(args, helper, prepared, bundle, phase)
-    return _install_host(args, helper, prepared)
+    original_bundle = getattr(args, 'maas_tls_bundle', None)
+    mock_staging = None
+    mock_state = {'generated': False, 'prepared': False, 'deployed_valid': False}
+    try:
+        if getattr(args, 'maas_tls_self_signed', False):
+            if args.mode != 'mock':
+                raise ValueError('--maas-tls-self-signed is only supported with --mode mock')
+            mock_staging, args.maas_tls_bundle = mock_maas_bundle()
+            mock_state['generated'] = True
+            from tls_bundle import validate_maas_bundle
+            from maas_transport import MAAS_HOST
+            for name in (MAAS_HOST, 'localhost', '127.0.0.1'):
+                validate_maas_bundle(args.maas_tls_bundle, name)
+        return _install_host(args, helper, prepared, mock_state)
+    finally:
+        if mock_staging is not None:
+            if mock_state['deployed_valid'] or not mock_state['prepared']:
+                shutil.rmtree(mock_staging, ignore_errors=True)
+            else:
+                print(f'warning: mock MaaS TLS bundle retained at {args.maas_tls_bundle} '
+                      'for diagnosis', file=sys.stderr)
+        if getattr(args, 'maas_tls_self_signed', False):
+            args.maas_tls_bundle = original_bundle
 
 
-def _install_host(args, helper, prepared, generated_bundle=None, bundle_phase=None):
-    maas_tls_bundle = generated_bundle if generated_bundle is not None else args.maas_tls_bundle
+def _install_host(args, helper, prepared, bundle_state=None):
+    maas_tls_bundle = args.maas_tls_bundle
     arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if not arch:
         raise ValueError('supported architectures are x86_64 and aarch64')
@@ -718,15 +698,15 @@ def _install_host(args, helper, prepared, generated_bundle=None, bundle_phase=No
         for option, filename in (('--providers', 'providers.json'), ('--models', 'models.json'),
                                  ('--provider-unit', 'provider-secrets.container'), ('--price-sources', 'prices.json')):
             command += [option, INPUTS / filename]
+    if bundle_state is not None and bundle_state.get('generated'):
+        # prepare.py may copy the bundle before it exits, so retain the source
+        # until the deployed copy has been validated.
+        bundle_state['prepared'] = True
     run(command, label='Preparing configuration')
-    if generated_bundle is not None:
-        validate_deployed_maas_bundle(generated_bundle)
+    if bundle_state is not None and bundle_state.get('generated'):
+        validate_deployed_maas_bundle(maas_tls_bundle)
+        bundle_state['deployed_valid'] = True
     stage(6, 'Start services and verify HTTPS')
-    if bundle_phase is not None:
-        # Any start attempt may mount the deployed bundle. Keep it on failure so
-        # ``scripts/pricetag/start`` can be retried without regenerating the
-        # MaaS certificate.
-        bundle_phase['started'] = True
     # start runs maas-ready.py, which makes a real HTTPS request through the
     # deployed MaaS CA, so the mounted certificate/key/CA are exercised.
     run([ROOT / 'scripts/pricetag/start'], label='Starting PostgreSQL, MaaS, PriceTag and Praxis')
@@ -759,7 +739,8 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('Another installer is running') from None
-        preflight(args.mode, args.metering_revision, args.maas_tls_bundle, args.maas_tls_self_signed)
+        preflight(args.mode, args.metering_revision, args.maas_tls_bundle,
+                  getattr(args, 'maas_tls_self_signed', False))
         install(args)
 
 
@@ -772,10 +753,9 @@ def cli():
         print(str(error) or type(error).__name__, file=sys.stderr)
         if LOG_PATH:
             print(f'Details: sudo tail -n 80 {LOG_PATH}', file=sys.stderr)
-        print('No files or volumes were automatically deleted. A generated self-signed MaaS bundle '
-              'remains after a post-start failure so sudo scripts/pricetag/start can be retried. '
-              'Fix the failed stage and use the manual steps; if configuration was already prepared, '
-              'inspect it before starting.', file=sys.stderr)
+        print('No files or volumes were automatically deleted. Fix the failed stage and use the manual '
+              'steps; if configuration was already prepared, inspect it before running sudo '
+              'scripts/pricetag/start.', file=sys.stderr)
         sys.exit(1)
     finally:
         if LOG is not None:

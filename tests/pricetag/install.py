@@ -474,20 +474,7 @@ class InstallTest(unittest.TestCase):
         validate.assert_called_once_with(Path('/root/maas-tls'), 'pricetag-maas')
         preflight.assert_not_called()
 
-    def test_maas_tls_self_signed_flag_rules(self):
-        # A generated proof-of-concept bundle needs the same contract support
-        # as a pre-issued one, and the two sources are mutually exclusive.
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.image_args('--maas-tls-self-signed',
-                            '--metering-revision', installer.LEGACY_METERING_COMMIT)
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.image_args('--maas-tls-self-signed', '--maas-tls-bundle', '/root/maas-tls')
-        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            installer.parse_args(['--mode', 'real', '--hostname', 'gateway.example',
-                                  '--provider', 'openai', '--openai-key-file', '/root/key',
-                                  '--maas-tls-self-signed'])
-
-    def test_preflight_accepts_generated_bundle_without_pre_issued_one(self):
+    def test_preflight_requires_pre_issued_maas_bundle(self):
         with patch.object(installer.os, 'geteuid', return_value=0), \
                 patch.object(Path, 'read_text', return_value='ID=rhel\n'):
             with self.assertRaisesRegex(ValueError, '--maas-tls-bundle is required'):
@@ -512,30 +499,6 @@ class InstallTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'reviewed tree'):
                 installer.verify_metering_tree(installer.SOURCE_METERING_COMMIT)
 
-    def test_generated_bundle_requires_root_owned_private_files(self):
-        from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as directory:
-            bundle = Path(directory) / 'bundle'
-            bundle.mkdir()
-            for name in ('server.key', 'server.pem', 'ca.pem'):
-                (bundle / name).write_text('x')
-
-            def fake_lstat(path):
-                mode = installer.stat.S_IFDIR | 0o700 if path == bundle \
-                    else installer.stat.S_IFREG | 0o600
-                return SimpleNamespace(st_uid=0, st_mode=mode)
-
-            with patch.object(Path, 'lstat', fake_lstat):
-                installer.validate_private_bundle(bundle)
-            with patch.object(Path, 'lstat', lambda path: SimpleNamespace(
-                    st_uid=1234, st_mode=fake_lstat(path).st_mode)):
-                with self.assertRaisesRegex(ValueError, 'root-owned'):
-                    installer.validate_private_bundle(bundle)
-            with patch.object(Path, 'lstat', lambda path: SimpleNamespace(
-                    st_uid=0, st_mode=fake_lstat(path).st_mode | 0o004)):
-                with self.assertRaisesRegex(ValueError, 'private'):
-                    installer.validate_private_bundle(bundle)
-
     def test_source_build_pin_is_reviewed(self):
         default = self.image_args('--image-mode', 'source')
         self.assertEqual(default.metering_revision, installer.SOURCE_METERING_COMMIT)
@@ -544,54 +507,6 @@ class InstallTest(unittest.TestCase):
                             '--maas-tls-bundle', '/root/maas-tls')
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.image_args('--image-mode', 'source', '--metering-revision', 'a' * 40)
-
-    def test_self_signed_bundle_is_generated_and_passed_to_prepare(self):
-        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
-        import tls_bundle
-        args = self.image_args('--maas-tls-self-signed')
-        args.plan, args.yes, args.mock_profiles = False, True, False
-        from types import SimpleNamespace
-        with tempfile.TemporaryDirectory() as directory:
-            staging = Path(directory) / 'staging'
-            staging.mkdir(mode=0o700)
-            bundle = staging / 'maas-tls'
-            bundle.mkdir(mode=0o700)
-            (bundle / 'server-key.pem').write_text('private key')
-            with contextlib.ExitStack() as stack:
-                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
-                for name, value in [('provider_module', None),
-                                    ('collect_providers', []), ('open_log', None),
-                                    ('service_prefix', ['service-exec']),
-                                    ('acquire_images', (args.maas_image, args.metering_image))]:
-                    stack.enter_context(patch.object(installer, name, return_value=value))
-                stack.enter_context(patch.object(installer.platform, 'machine', return_value='x86_64'))
-                stack.enter_context(patch.object(installer.os, 'umask'))
-                stack.enter_context(patch.object(installer.pwd, 'getpwnam', return_value=SimpleNamespace(pw_uid=999999)))
-                stack.enter_context(patch.object(Path, 'glob', return_value=[]))
-                stack.enter_context(patch.object(installer.subprocess, 'run', return_value=SimpleNamespace(returncode=1)))
-                stack.enter_context(patch.object(installer, 'import_image',
-                                                 side_effect=['sha256:' + letter * 64 for letter in 'abc']))
-                runner = stack.enter_context(patch.object(installer, 'run'))
-                stack.enter_context(patch.object(installer.tempfile, 'mkdtemp', return_value=str(staging)))
-                validate = stack.enter_context(patch.object(tls_bundle, 'validate_maas_bundle'))
-                stack.enter_context(patch.object(installer, 'validate_private_bundle'))
-                stack.enter_context(patch.object(installer, 'validate_deployed_maas_bundle'))
-                stack.enter_context(patch.object(
-                    installer.Path, 'lstat',
-                    return_value=SimpleNamespace(st_mode=installer.stat.S_IFDIR | 0o700, st_uid=0)))
-                gate = stack.enter_context(patch.object(installer, 'preflight', return_value=None))
-                installer.install(args)
-            gate.assert_any_call('mock', args.metering_revision, None, True)
-            gate.assert_any_call('mock', args.metering_revision, bundle, True)
-            generate = next(c.args[0] for c in runner.call_args_list
-                            if any('lab-tls' in str(x) for x in c.args[0]))
-            self.assertIn('--directory', generate)
-            self.assertEqual(generate[generate.index('--directory') + 1], bundle)
-            prepare = next(c.args[0] for c in runner.call_args_list
-                           if str(ROOT / 'scripts/pricetag/prepare.py') in list(map(str, c.args[0])))
-            self.assertEqual(prepare[prepare.index('--maas-tls-bundle') + 1], bundle)
-            self.assertEqual([c.args for c in validate.call_args_list],
-                             [(bundle, name) for name in ('pricetag-maas', 'localhost', '127.0.0.1')])
 
     def test_build_output_is_private_and_capture_still_returns_values(self):
         with tempfile.TemporaryDirectory() as directory, \

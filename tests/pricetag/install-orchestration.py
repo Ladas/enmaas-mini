@@ -522,7 +522,7 @@ class InstallerLock(unittest.TestCase):
                 self.assertEqual(mode, 0o600)
                 return real_open(lock_path, flags, mode)
             args = SimpleNamespace(plan=False, mode='mock', metering_revision=None,
-                                   maas_tls_bundle=None, maas_tls_self_signed=False)
+                                   maas_tls_bundle=None)
             with patch.object(installer, 'parse_args', return_value=args), patch.object(installer, 'preflight'), patch.object(installer.os, 'umask'), patch.object(installer.os, 'open', side_effect=open_lock), patch.object(installer, 'install') as install:
                 with lock_path.open('w') as held:
                     installer.fcntl.flock(held, installer.fcntl.LOCK_EX | installer.fcntl.LOCK_NB)
