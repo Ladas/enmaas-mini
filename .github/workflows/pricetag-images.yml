@@ -6,8 +6,13 @@ on:
       - .github/workflows/pricetag-images.yml
       - scripts/ci/image_ref.py
       - scripts/pricetag/install.py
+      - scripts/pricetag/maas-key
+      - scripts/pricetag/maas-ready.py
+      - scripts/pricetag/maas_transport.py
+      - tests/pricetag/component-images-tls.py
       - tests/pricetag/component-images.py
       - tests/pricetag/maas-contract.py
+      - tests/pricetag/maas_tls_fixture.py
       - tests/pricetag/published-images.py
   push:
     branches: [main]
@@ -15,8 +20,13 @@ on:
       - .github/workflows/pricetag-images.yml
       - scripts/ci/image_ref.py
       - scripts/pricetag/install.py
+      - scripts/pricetag/maas-key
+      - scripts/pricetag/maas-ready.py
+      - scripts/pricetag/maas_transport.py
+      - tests/pricetag/component-images-tls.py
       - tests/pricetag/component-images.py
       - tests/pricetag/maas-contract.py
+      - tests/pricetag/maas_tls_fixture.py
       - tests/pricetag/published-images.py
   workflow_dispatch:
 
@@ -74,6 +84,8 @@ jobs:
           test "$(sudo podman image inspect "$metering" \
             --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$revision"
           sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
+          # Component-fixture unit tests (mocked; no containers needed).
+          python3 tests/pricetag/component-images-tls.py
           # The pinned PriceTag revision rejects unverified private HTTP MaaS
           # validation, so the component test exercises the verified HTTPS
           # listener the installer configures with --maas-tls-bundle.
