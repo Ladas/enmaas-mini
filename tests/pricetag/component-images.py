@@ -1,19 +1,26 @@
 #!/usr/bin/env python3
 """Smoke-test the two application images against disposable PostgreSQL."""
 import argparse
+import http.client
 import json
 from pathlib import Path
 import secrets
+import shutil
 import subprocess
 import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'scripts/pricetag'))
 from prepare import POSTGRES
+from maas_transport import CA_DIR, MAAS_HOST, TLS_DIR, VALIDATE_PATH, origin, server_tls
+from maas_tls_fixture import bundle, mount_options
+
+METERING_ORIGIN = 'https://gateway.example'
 
 
 def podman(*args, **kwargs):
@@ -42,10 +49,33 @@ def ready(url):
     raise RuntimeError('Service did not become ready: ' + url)
 
 
+def verify_metering_login(url, key, *, trusted):
+    # This host hop goes directly to the disposable loopback-published PriceTag
+    # port. PriceTag itself must make the key-validation request over MaaS TLS.
+    client = http.client.HTTPConnection(urllib.parse.urlsplit(url).netloc, timeout=5)
+    try:
+        client.request('POST', '/login', urllib.parse.urlencode({'api_key': key}), {
+            'Content-Type': 'application/x-www-form-urlencoded',
+            'Origin': METERING_ORIGIN, 'Sec-Fetch-Site': 'same-origin',
+        })
+        with client.getresponse() as response:
+            location = response.getheader('Location', '')
+            session = any(name.lower() == 'set-cookie' and value.startswith('metering_session=')
+                          for name, value in response.getheaders())
+            expected = (session and location.startswith('/') and not location.startswith('/login')
+                        if trusted else not session and location == '/login?error=invalid')
+            if response.status != 302 or not expected:
+                raise RuntimeError('PriceTag MaaS HTTPS login did not match the expected trust result')
+    finally:
+        client.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--maas-image', required=True)
     parser.add_argument('--metering-image', required=True)
+    parser.add_argument('--maas-tls', action='store_true',
+                        help='exercise a verified HTTPS MaaS listener with compatible PriceTag')
     args = parser.parse_args()
     prefix = 'pricetag-ci-' + uuid.uuid4().hex[:12]
     containers = [prefix + '-' + role for role in ('db', 'maas', 'metering')]
@@ -75,35 +105,74 @@ def main():
                 raise RuntimeError('PostgreSQL did not become ready')
             for database in ('maas', 'metering'):
                 podman('exec', db, 'createdb', '-U', 'postgres', database)
+            maas_mounts, metering_mounts = [], []
+            ca = None
+            maas_host = MAAS_HOST if args.maas_tls else 'maas'
+            internal = origin(args.maas_tls, f'{maas_host}:8080')
+            tls_environment = ''
+            if args.maas_tls:
+                source = bundle(root / 'maas-input')
+                (root / TLS_DIR).mkdir(mode=0o700)
+                (root / CA_DIR).mkdir(mode=0o700)
+                for name in ('server.pem', 'server.key'):
+                    shutil.copyfile(source / name, root / TLS_DIR / name)
+                    (root / TLS_DIR / name).chmod(0o600)
+                ca = source / 'ca.pem'
+                mounted_ca = root / CA_DIR / 'ca.pem'
+                shutil.copyfile(bundle(root / 'wrong-ca') / 'ca.pem', mounted_ca)
+                maas_mounts = mount_options(root, 'maas')
+                metering_mounts = mount_options(root, 'metering')
+                tls_environment = ''.join(f'{key}={value}\n' for key, value in server_tls().items())
             maas_env = root / 'maas.env'
             # Synthetic credentials only; the env file is read client-side by
             # podman, so it never needs to be readable inside a container.
             maas_env.write_text(f'DATABASE_URL=postgres://postgres:{password}@db:5432/maas?sslmode=disable\n'
                                 'TENANT_NAME=models-as-a-service\nAPI_KEY_MAX_EXPIRATION_DAYS=90\n'
                                 'MAAS_DEPLOYMENT_PROFILE=enmaas\nMAAS_SUBSCRIPTION_MODE=standalone\n'
-                                'MAAS_ADMIN_USERS=admin\nMETRICS_SECURE=false\nADDRESS=0.0.0.0:8080\n')
+                                'MAAS_ADMIN_USERS=admin\nMETRICS_SECURE=false\nADDRESS=0.0.0.0:8080\n'
+                                + tls_environment)
             maas_env.chmod(0o600)
             common = ['--network', prefix, '--read-only', '--cap-drop', 'all',
                       '--security-opt', 'no-new-privileges', '--user', '1001:1001',
                       '-p', '127.0.0.1::8080']
-            podman('run', '-d', '--name', maas, *common, '--network-alias', 'maas',
-                   '--env-file', maas_env, args.maas_image)
-            maas_url = 'http://' + podman('port', maas, '8080/tcp')
-            ready(maas_url + '/health')
+            podman('run', '-d', '--name', maas, *common, '--network-alias', maas_host,
+                   '--env-file', maas_env, *maas_mounts, args.maas_image)
+            maas_url = origin(args.maas_tls, podman('port', maas, '8080/tcp'))
             import runpy
-            runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/pricetag/maas-ready.py'))['verify'](maas_url)
+            runpy.run_path(str(Path(__file__).resolve().parents[2] / 'scripts/pricetag/maas-ready.py'))['verify'](maas_url, ca=ca)
             env = root / 'metering.env'
+            # Keep upstream's HTTP allowance in the disposable legacy fixture only.
+            metering_transport = 'MAAS_VALIDATE_ALLOW_HTTP=true\n'
+            if args.maas_tls:
+                metering_transport = (f'MAAS_API_URL={internal}\nKEY_SERVICE_URL={internal}\n'
+                                      'MAAS_API_CA_FILE=/etc/pricetag-maas-ca/ca.pem\nDEPLOYMENT_MODE=standalone\n'
+                                      f'MANAGEMENT_PUBLIC_ORIGIN={METERING_ORIGIN}\n'
+                                      f'MANAGEMENT_API_SECRET={secrets.token_hex(32)}\n')
             env.write_text(f'DATABASE_URL=postgres://postgres:{password}@db:5432/metering?sslmode=disable\n'
                            'M2M_AUTH_REQUIRED=true\nM2M_SHARED_SECRET=' + secrets.token_hex(32) + '\n'
                            'SESSION_SECRET=' + secrets.token_hex(32) + '\n'
-                           'MAAS_VALIDATE_URL=http://maas:8080/internal/v1/api-keys/validate\n'
-                           'MAAS_VALIDATE_ALLOW_HTTP=true\n')
+                           f'MAAS_VALIDATE_URL={internal}{VALIDATE_PATH}\n'
+                           + metering_transport)
             env.chmod(0o600)
-            podman('run', '-d', '--name', metering, *common, '--env-file', env, args.metering_image)
+            podman('run', '-d', '--name', metering, *common, '--env-file', env, *metering_mounts, args.metering_image)
             metering_url = 'http://' + podman('port', metering, '8080/tcp')
             ready(metering_url + '/ready')
             if status(metering_url + '/api/v1/events', b'{}') != 401:
                 raise RuntimeError('Metering accepted a request without machine credentials')
+            if args.maas_tls:
+                key_file = root / 'recipient.key'
+                maas_key = Path(__file__).resolve().parents[2] / 'scripts/pricetag/maas-key'
+                subprocess.run([sys.executable, maas_key, 'create', '--subject', 'tls-smoke',
+                                '--url', maas_url, '--ca', ca, '--output', key_file],
+                               check=True, stdout=subprocess.DEVNULL)
+                key = key_file.read_text().strip()
+                verify_metering_login(metering_url, key, trusted=False)
+                shutil.copyfile(ca, mounted_ca)
+                podman('restart', metering)
+                metering_url = 'http://' + podman('port', metering, '8080/tcp')
+                ready(metering_url + '/ready')
+                verify_metering_login(metering_url, key, trusted=True)
+                print('PASS: PriceTag MaaS HTTPS rejected the wrong CA and authenticated with the trusted CA')
             # Both services migrate their databases at startup, without Kubernetes.
             for database in ('maas', 'metering'):
                 count = podman('exec', db, 'psql', '-U', 'postgres', '-d', database, '-Atc',
