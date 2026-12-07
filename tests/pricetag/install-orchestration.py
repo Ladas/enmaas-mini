@@ -382,14 +382,13 @@ class ImageImport(unittest.TestCase):
     def test_source_resolution_and_published_architecture_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(installer, 'CACHE', Path(tmp)), patch.object(installer, 'checkout'), contextlib.redirect_stdout(io.StringIO()):
             args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan',
-                                         '--image-mode', 'source', '--metering-branch', 'feature/test'])
-            args.metering_branch_head = 'c' * 40
+                                         '--image-mode', 'source'])
 
             def response(command, capture=False, **kwargs):
-                return 'c' * 40 if command[-2:] == ['rev-parse', 'FETCH_HEAD'] else 'not-a-commit'
+                return 'c' * 40 if command[-2:] == ['rev-parse', 'HEAD'] else 'd' * 40
 
             with patch.object(installer, 'run', side_effect=response):
-                with self.assertRaisesRegex(ValueError, 'full commit'):
+                with self.assertRaisesRegex(ValueError, 'does not match'):
                     installer.acquire_images(args, 'amd64')
             args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan', '--image-mode', 'published'])
             def response(command, capture=False, **kwargs):

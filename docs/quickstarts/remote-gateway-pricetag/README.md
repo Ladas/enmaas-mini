@@ -96,20 +96,18 @@ the same `20fa704` revision for validation; see [image options](images.md).
 | `--no-sample-users` | Create admin only; onboard users in Administration → Users. |
 | `--monthly-usd 10` | Set the default per-user monthly allowance. |
 | `--non-interactive --yes` | Disable prompts, including when SSH allocates a terminal; see [headless installation](headless.md). |
-| `--image-mode source` | Build the reviewed PriceTag source `20fa704` (MaaS stays published); `--metering-branch` requires a verified head; see [image options](images.md). |
+| `--image-mode source` | Build the reviewed PriceTag source `20fa704` (MaaS stays published); source mode is pinned to the reviewed tree; see [image options](images.md). |
 | `--mode mock` | Use synthetic providers for [benchmarks](../../testing/pricetag-perf.md). |
 | `--maas-database-url-file PATH` | Use an existing external MaaS database; see [external PostgreSQL](external-database.md). |
 | `--metering-database-url-file PATH` | Use an existing external metering database; both database flags are required together. |
 | `--oidc-config PATH` | Private OIDC configuration; requires a compatible PriceTag source revision. |
 | `--tls-bundle PATH` | Validated server certificate, private key and CA bundle for the public Praxis listener. |
-| `--maas-tls-bundle PATH` | **Required** for the reviewed/pinned PriceTag revision. Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. Do not combine with a branch head that is not on the installer's verified list; pin an allowlisted revision instead. |
+| `--maas-tls-bundle PATH` | **Required** for the reviewed/pinned PriceTag revision. Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. The revision must be on the installer's verified list. |
 | `--maas-tls-self-signed` | Only with `--mode mock`. Generate the internal MaaS bundle on the host at install time instead of supplying one. Proof-of-concept deployments only: the generated CA is created and trusted on this host alone and is not suitable for shared or production use. |
 
-Source mode defaults to the reviewed `20fa704` commit, which supports
-`MAAS_API_CA_FILE`. A branch head is not verified for that contract, so
-`--metering-branch` is accepted only when its head is on the verified list. To
-use a different revision, pin it with `--metering-revision`; use the default
-source revision when private MaaS HTTPS is required. The
+Source mode builds the reviewed `20fa704` commit, which supports
+`MAAS_API_CA_FILE`, and verifies its trusted tree. The installer refuses
+`--maas-tls-bundle` for any revision not verified to support that contract. The
 `--maas-tls-self-signed` shortcut is limited to `--mode mock` proof-of-concept
 installs.
 

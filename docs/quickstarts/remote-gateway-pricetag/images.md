@@ -2,13 +2,13 @@
 
 The installer consumes digest-pinned images and checks their runtime contracts.
 Use source mode to rebuild the reviewed metering revision or to test another
-branch/commit. Praxis, MaaS and PostgreSQL remain pinned published images in
-either mode; only the PriceTag metering image has a source-build mode.
+commit. Praxis, MaaS and PostgreSQL remain pinned published images in either
+mode; only the PriceTag metering image has a source-build mode.
 
 | Mode | MaaS and PriceTag |
 | --- | --- |
 | `--image-mode published` (default) | Pull the pinned MaaS and PriceTag demo images. No application source checkout. |
-| `--image-mode source` | Build the reviewed PriceTag source (`20fa704`) on RHEL; MaaS is still the published Go `maas-api` image. `--metering-branch` requires a verified head. |
+| `--image-mode source` | Build the reviewed PriceTag source (`20fa704`) on RHEL; MaaS is still the published Go `maas-api` image. Source mode is pinned to the reviewed tree. |
 
 The installer checks image source labels and CPU architecture. MaaS is the
 published `quay.io/redhat-et/enmaas-api` image from the public
@@ -86,25 +86,15 @@ sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
 </details>
 
 <details markdown="1">
-<summary>Build another metering branch or commit</summary>
+<summary>Source build pin</summary>
 
-For branches, add `--metering-branch BRANCH` to source mode. For pinned commits,
-use the block below. Source: [PriceTag metering](https://github.com/redhat-et/pricetag-metering).
-
-```console
-cd ~/secure-single-server
-read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
-read -r -p 'PriceTag source commit: ' METERING_REVISION
-sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
-  --image-mode source --metering-revision "$METERING_REVISION"
-```
-
-Use a branch **or** a full SHA, never both. A branch resolves to a printed
-commit before building. Branch heads are not verified for the private MaaS
-HTTPS contract (`MAAS_API_CA_FILE`), so `--metering-branch` is accepted only
-when its head is on the installer's verified list. To use a different revision,
-pin it with `--metering-revision`; use a verified revision when private MaaS
-HTTPS is required. PriceTag schema/API changes need compatibility testing.
+Source mode builds only the reviewed `20fa704` commit and its trusted tree.
+To qualify another commit, add its full SHA and tree to
+`TRUSTED_METERING_TREES` in `scripts/pricetag/install.py` after review, then
+pin it with `--metering-revision`. The installer refuses `--maas-tls-bundle`
+for any revision not verified to support the `MAAS_API_CA_FILE` contract.
+Source: [PriceTag metering](https://github.com/redhat-et/pricetag-metering).
+PriceTag schema/API changes need compatibility testing.
 
 </details>
 

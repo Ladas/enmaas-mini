@@ -275,70 +275,25 @@ class InstallTest(unittest.TestCase):
     def image_args(self, *extra):
         return installer.parse_args(['--mode', 'mock', '--hostname', 'gateway.example', '--plan', *extra])
 
-    def test_published_defaults_and_optional_source_branches(self):
+    def test_published_defaults_and_reviewed_source_pin(self):
         args = self.image_args()
         self.assertEqual(args.image_mode, 'published')
         self.assertEqual(args.metering_image, installer.PUBLISHED_METERING_IMAGE)
         self.assertEqual(args.maas_image, installer.PUBLISHED_MAAS_IMAGE)
-        self.assertIsNone(args.metering_branch)
         self.assertEqual(installer.METERING_REPO, 'https://github.com/redhat-et/pricetag-metering.git')
         source = self.image_args('--image-mode', 'source')
         self.assertEqual(source.maas_image, installer.PUBLISHED_MAAS_IMAGE)
-        self.assertIsNone(source.metering_branch)
         self.assertEqual(args.metering_revision, installer.METERING_COMMIT)
         self.assertEqual(args.maas_revision, installer.MAAS_COMMIT)
         self.assertEqual(source.metering_revision, installer.SOURCE_METERING_COMMIT)
         self.assertEqual(module('build-metering').REVISION, installer.SOURCE_METERING_COMMIT)
         for flags in (['--image-mode', 'source', '--metering-image',
                        'quay.io/example/metering@sha256:' + 'b' * 64],
-                      ['--image-mode', 'published', '--metering-branch', 'feature'],
-                      ['--image-mode', 'source', '--metering-branch', '../bad'],
-                      ['--image-mode', 'source', '--metering-branch', 'feature',
-                       '--metering-revision', 'a' * 40],
+                      ['--image-mode', 'source', '--metering-branch', 'feature'],
                       # MaaS has no source-build mode anymore.
                       ['--maas-branch', 'feature']):
             with self.assertRaises(SystemExit):
                 self.image_args(*flags)
-
-    def test_branch_build_records_resolved_commit(self):
-        args = self.image_args('--image-mode', 'source', '--metering-branch', 'feature/test')
-        resolved = 'c' * 40
-        args.metering_branch_head = resolved
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(installer, 'CACHE', Path(directory)), patch.object(installer, 'checkout') as checkout:
-            def execute(command, capture=False, **kwargs):
-                if command[0] == 'git':
-                    return resolved
-                if capture:
-                    if command[-1] == '{{.Architecture}}':
-                        return 'amd64'
-                    if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                        return '/app|[]'
-                    return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
-                            args.maas_image: args.maas_revision,
-                            installer.METERING_IMAGE: resolved}[command[3]]
-            with patch.object(installer, 'run', side_effect=execute) as run:
-                installer.acquire_images(args, 'amd64')
-            self.assertEqual(len(checkout.call_args_list), 1)
-            self.assertEqual(checkout.call_args_list[0].args[2], resolved)
-            self.assertEqual(args.metering_revision, resolved)
-            self.assertTrue(any('--revision' in c.args[0] and resolved in c.args[0]
-                                for c in run.call_args_list))
-
-    def test_branch_head_must_match_preflight_resolution(self):
-        args = self.image_args('--image-mode', 'source', '--metering-branch', 'feature/test')
-        args.metering_branch_head = 'd' * 40
-
-        def execute(command, capture=False, **kwargs):
-            return 'c' * 40 if command[0] == 'git' else None
-
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(installer, 'CACHE', Path(directory)), \
-                patch.object(installer, 'checkout') as checkout, \
-                patch.object(installer, 'run', side_effect=execute):
-            with self.assertRaisesRegex(ValueError, 'changed after preflight'):
-                installer.acquire_images(args, 'amd64')
-            self.assertEqual(checkout.call_args.args[2], 'd' * 40)
 
     def test_demo_fixture_is_mock_only(self):
         self.assertTrue(self.image_args('--demo-fixture').demo_fixture)
@@ -439,38 +394,20 @@ class InstallTest(unittest.TestCase):
         with patch.object(installer, 'run', side_effect=execute), self.assertRaisesRegex(ValueError, 'source revision'):
             installer.acquire_images(args, 'amd64')
 
-    def test_source_revision_overrides_reach_checkout_and_build(self):
-        args = self.image_args('--image-mode', 'source', '--maas-revision', 'a' * 40,
-                               '--metering-revision', 'b' * 40)
+    def test_source_revision_requires_reviewed_tree(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.image_args('--image-mode', 'source', '--metering-revision', 'b' * 40)
+
+    def test_source_build_tags_the_metering_image_that_is_imported(self):
+        args = self.image_args('--image-mode', 'source', '--maas-revision', 'a' * 40)
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(installer, 'CACHE', Path(directory)), \
                 patch.object(installer, 'checkout') as checkout:
             def execute(command, capture=False, **kwargs):
-                if capture:
-                    if command[-1] == '{{.Architecture}}':
-                        return 'amd64'
-                    if command[-1] == '{{.Config.WorkingDir}}|{{.Config.Entrypoint}}':
-                        return '/app|[]'
-                    return {installer.PRAXIS_IMAGE: installer.PRAXIS_REVISION,
-                            args.maas_image: args.maas_revision,
-                            installer.METERING_IMAGE: args.metering_revision}[command[3]]
-            with patch.object(installer, 'run', side_effect=execute) as run:
-                installer.acquire_images(args, 'amd64')
-            # Only metering is built from source; the MaaS revision merely
-            # verifies the published image label.
-            self.assertEqual([call.args[2] for call in checkout.call_args_list], ['b' * 40])
-            commands = [list(map(str, call.args[0])) for call in run.call_args_list]
-            self.assertTrue(any('--revision' in c and 'b' * 40 in c for c in commands))
-            self.assertTrue(any(c[:2] == ['podman', 'pull'] and args.maas_image in c
-                                for c in commands))
-
-    def test_source_build_tags_the_metering_image_that_is_imported(self):
-        args = self.image_args('--image-mode', 'source', '--maas-revision', 'a' * 40,
-                               '--metering-revision', 'b' * 40)
-        with tempfile.TemporaryDirectory() as directory, \
-                patch.object(installer, 'CACHE', Path(directory)), \
-                patch.object(installer, 'checkout'):
-            def execute(command, capture=False, **kwargs):
+                if command[0] == 'git' and command[-2] == 'rev-parse':
+                    if command[-1].endswith('^{tree}'):
+                        return installer.TRUSTED_METERING_TREES[args.metering_revision]
+                    return args.metering_revision
                 if capture:
                     if command[-1] == '{{.Architecture}}':
                         return 'amd64'
@@ -481,8 +418,10 @@ class InstallTest(unittest.TestCase):
                             installer.METERING_IMAGE: args.metering_revision}[command[3]]
             with patch.object(installer, 'run', side_effect=execute) as run:
                 images = installer.acquire_images(args, 'amd64')
+            self.assertEqual(checkout.call_args.args[2], args.metering_revision)
             commands = [list(map(str, call.args[0])) for call in run.call_args_list]
             built = next(command for command in commands if command[1].endswith('build-metering'))
+            self.assertEqual(built[built.index('--revision') + 1], args.metering_revision)
             self.assertEqual(built[built.index('--tag') + 1], installer.METERING_IMAGE)
             self.assertEqual(images, (args.maas_image, installer.METERING_IMAGE))
             # A standalone build without --tag must still land on the imported
@@ -543,9 +482,6 @@ class InstallTest(unittest.TestCase):
                             '--metering-revision', installer.LEGACY_METERING_COMMIT)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.image_args('--maas-tls-self-signed', '--maas-tls-bundle', '/root/maas-tls')
-        branch = self.image_args('--image-mode', 'source', '--metering-branch', 'feature/test',
-                                 '--maas-tls-self-signed')
-        self.assertEqual(branch.metering_branch, 'feature/test')
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             installer.parse_args(['--mode', 'real', '--hostname', 'gateway.example',
                                   '--provider', 'openai', '--openai-key-file', '/root/key',
@@ -558,6 +494,15 @@ class InstallTest(unittest.TestCase):
                 installer.preflight('mock', installer.METERING_COMMIT)
             installer.preflight('mock', installer.METERING_COMMIT, None, True)
             installer.preflight('mock', installer.METERING_COMMIT, Path('/root/maas-tls'))
+
+    def test_source_checkout_head_must_match_requested_commit(self):
+        args = self.image_args('--image-mode', 'source')
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(installer, 'CACHE', Path(directory)), \
+                patch.object(installer, 'checkout'), \
+                patch.object(installer, 'run', return_value='c' * 40):
+            with self.assertRaisesRegex(ValueError, 'does not match'):
+                installer.acquire_images(args, 'amd64')
 
     def test_source_tree_must_match_reviewed_tree(self):
         expected = installer.TRUSTED_METERING_TREES[installer.SOURCE_METERING_COMMIT]
@@ -591,37 +536,14 @@ class InstallTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, 'private'):
                     installer.validate_private_bundle(bundle)
 
-    def test_metering_branch_resolves_before_host_changes(self):
-        # The default source build is pinned, so it supports the MaaS bundle
-        # without depending on a moving branch head.
+    def test_source_build_pin_is_reviewed(self):
         default = self.image_args('--image-mode', 'source')
-        self.assertIsNone(default.metering_branch)
         self.assertEqual(default.metering_revision, installer.SOURCE_METERING_COMMIT)
-
-        args = self.image_args('--image-mode', 'source', '--metering-branch', 'feature/test',
-                               '--maas-tls-bundle', '/root/maas-tls')
-        listing = f'{installer.SOURCE_METERING_COMMIT}\trefs/heads/feature/test'
-        with patch.object(installer, 'run', return_value=listing) as remote:
-            installer.resolve_metering_branch(args)
-        remote.assert_called_once_with(['git', 'ls-remote', installer.METERING_REPO,
-                                        'refs/heads/feature/test'], True)
-        self.assertEqual(args.metering_revision, installer.SOURCE_METERING_COMMIT)
-        with patch.object(installer, 'run', return_value='f' * 40 + '\trefs/heads/feature/test'):
-            with self.assertRaisesRegex(ValueError, 'not verified to support'):
-                installer.resolve_metering_branch(args)
-        with patch.object(installer, 'run', return_value='f' * 40 + '\trefs/heads/other'):
-            with self.assertRaisesRegex(ValueError, 'was not found'):
-                installer.resolve_metering_branch(args)
-        with patch.object(installer, 'run', return_value=''):
-            with self.assertRaisesRegex(ValueError, 'was not found'):
-                installer.resolve_metering_branch(args)
-
-        # Branch selection is only for verified heads; a moving or unverified
-        # head must be pinned to a verified revision instead.
-        plain = self.image_args('--image-mode', 'source', '--metering-branch', 'feature/test')
-        with patch.object(installer, 'run', return_value='f' * 40 + '\trefs/heads/feature/test'):
-            with self.assertRaisesRegex(ValueError, 'not verified to support'):
-                installer.resolve_metering_branch(plain)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.image_args('--image-mode', 'source', '--metering-revision', 'a' * 40,
+                            '--maas-tls-bundle', '/root/maas-tls')
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.image_args('--image-mode', 'source', '--metering-revision', 'a' * 40)
 
     def test_self_signed_bundle_is_generated_and_passed_to_prepare(self):
         sys.path.insert(0, str(ROOT / 'scripts/pricetag'))

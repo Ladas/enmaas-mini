@@ -39,10 +39,15 @@ SOURCE_METERING_COMMIT = '20fa70499a0b02e49d0d54abae99854c77760e7c'
 # prepare.py would otherwise emit MAAS_API_URL/MAAS_API_CA_FILE for a build
 # that cannot validate the MaaS certificate.
 TLS_CAPABLE_METERING_REVISIONS = (METERING_COMMIT, SOURCE_METERING_COMMIT)
-# The reviewed source tree for the pinned commit. A branch is accepted only
-# when its head is allowlisted and the fetched tree matches this value, so a
-# record with an unexpected tree cannot be built as the reviewed source.
-TRUSTED_METERING_TREES = {SOURCE_METERING_COMMIT: 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'}
+# The reviewed source trees for the pinned commits. A fetched object with an
+# unexpected tree cannot be built as the reviewed source.
+PUBLISHED_METERING_TREE = 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'
+SOURCE_METERING_TREE = 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'
+# The pins are aliases today. If they diverge, each reviewed commit gets its
+# own tree entry instead of silently reusing the source tree.
+TRUSTED_METERING_TREES = {SOURCE_METERING_COMMIT: SOURCE_METERING_TREE}
+if METERING_COMMIT != SOURCE_METERING_COMMIT:
+    TRUSTED_METERING_TREES[METERING_COMMIT] = PUBLISHED_METERING_TREE
 METERING_REPO = 'https://github.com/redhat-et/pricetag-metering.git'
 PRAXIS_IMAGE = 'quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc'
 PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'
@@ -193,54 +198,14 @@ def preflight(mode, metering_revision=None, maas_tls_bundle=None, maas_tls_self_
         raise ValueError('source cache must be root-owned and not group/world writable')
 
 
-def valid_branch_name(name):
-    """Accept a conservative Git branch name before it becomes a remote ref."""
-    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9._/-]*', name):
-        return False
-    if '..' in name or '//' in name or '@{' in name or name.endswith(('/', '.', '.lock')):
-        return False
-    return all(part and not part.startswith('.') and not part.endswith('.lock')
-               for part in name.split('/'))
-
-
 def verify_metering_tree(revision):
     """Verify that a fetched source commit carries the reviewed tree."""
     expected = TRUSTED_METERING_TREES.get(revision)
     if expected is None:
-        return
+        raise ValueError('Source revision is not a reviewed commit with a trusted tree')
     tree = run(['git', '-C', CACHE / 'metering', 'rev-parse', f'{revision}^{{tree}}'], True)
     if tree != expected:
         raise ValueError('Source commit tree does not match the reviewed tree')
-
-
-def resolve_metering_branch(args):
-    """Resolve --metering-branch to its head commit before revision-dependent checks.
-
-    Argument parsing records the reviewed source commit as a placeholder while
-    a branch is selected, because the head is only knowable from the remote.
-    Resolving it here keeps every revision-dependent decision (the MaaS HTTPS
-    requirement and the MAAS_API_CA_FILE allowlist) accurate before any host
-    change. The default source build is the reviewed commit; branch selection is
-    only accepted when its head is on the verified list.
-    """
-    if not getattr(args, 'metering_branch', None):
-        return
-    if not valid_branch_name(args.metering_branch):
-        raise ValueError('invalid source branch name')
-    ref = 'refs/heads/' + args.metering_branch
-    listing = run(['git', 'ls-remote', METERING_REPO, ref], True)
-    records = [line.split('\t') for line in listing.splitlines() if line.strip()]
-    if len(records) != 1 or len(records[0]) != 2 or records[0][1] != ref \
-            or not re.fullmatch(r'[0-9a-f]{40}', records[0][0]):
-        raise ValueError(f'metering branch {args.metering_branch} was not found in {METERING_REPO}')
-    head = records[0][0]
-    args.metering_revision = head
-    args.metering_branch_head = head
-    if head not in TLS_CAPABLE_METERING_REVISIONS:
-        raise ValueError(
-            f'metering branch {args.metering_branch} resolved to {head}, which is not verified to '
-            'support the private MaaS HTTPS contract (MAAS_API_CA_FILE); pin a verified revision '
-            'with --metering-revision instead')
 
 
 def choice(label, options, default):
@@ -303,9 +268,7 @@ def parse_args(argv=None):
     p.add_argument('--metering-image', help='published PriceTag image, including @sha256 digest')
     p.add_argument('--maas-revision',
                    help='full maas-api source SHA expected in the published MaaS image label')
-    metering_source = p.add_mutually_exclusive_group()
-    metering_source.add_argument('--metering-revision', help='full PriceTag source SHA to build or verify')
-    metering_source.add_argument('--metering-branch', help='source mode: branch in the PriceTag source repository')
+    p.add_argument('--metering-revision', help='full PriceTag source SHA to build or verify')
     args = p.parse_args(argv)
     if (args.praxis_image is None) != (args.praxis_revision is None):
         p.error('provide both --praxis-image and --praxis-revision')
@@ -415,25 +378,19 @@ def parse_args(argv=None):
             if not re.fullmatch(r'[a-z0-9][a-z0-9.:-]*/[a-z0-9_./-]+@sha256:[0-9a-f]{64}', image):
                 p.error('--' + component + '-image must include a registry/repository and sha256 digest')
         revision = getattr(args, component + '_revision')
-        branch = getattr(args, 'metering_branch', None) if component == 'metering' else None
-        if branch:
-            if args.image_mode != 'source':
-                p.error('branch selection requires --image-mode source')
-            if not valid_branch_name(branch):
-                p.error('invalid source branch name')
         if not revision:
             expected = MAAS_COMMIT if component == 'maas' else (
                 SOURCE_METERING_COMMIT if args.image_mode == 'source' else METERING_COMMIT)
             setattr(args, component + '_revision', expected)
         if not re.fullmatch(r'[0-9a-f]{40}', getattr(args, component + '_revision')):
             p.error('--' + component + '-revision must be a full lowercase Git commit SHA')
-    if (not args.metering_branch and args.maas_tls_bundle
-            and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS):
+    if args.image_mode == 'source' and args.metering_revision not in TRUSTED_METERING_TREES:
+        p.error('source mode builds only reviewed PriceTag revisions with a trusted tree')
+    if args.maas_tls_bundle and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
         p.error('--maas-tls-bundle requires a PriceTag revision that supports MAAS_API_CA_FILE')
     if args.maas_tls_bundle and args.maas_tls_self_signed:
         p.error('--maas-tls-bundle and --maas-tls-self-signed are mutually exclusive')
-    if (not args.metering_branch and args.maas_tls_self_signed
-            and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS):
+    if args.maas_tls_self_signed and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
         p.error('--maas-tls-self-signed requires a PriceTag revision that supports MAAS_API_CA_FILE')
     args.provider = list(dict.fromkeys(args.provider))
     return args
@@ -477,33 +434,13 @@ def acquire_images(args, arch):
     if args.image_mode == 'source':
         print('  Resolving metering source and building; this can take several minutes.', flush=True)
         CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
-        branch = args.metering_branch
         revision = args.metering_revision
-        if branch:
-            # ls-remote resolved this to a full commit before any host change.
-            # Fetch that immutable object, never the moving ref, and require the
-            # checked-out HEAD to match it before building.
-            resolved_head = getattr(args, 'metering_branch_head', None)
-            if not re.fullmatch(r'[0-9a-f]{40}', resolved_head or ''):
-                raise ValueError('metering branch was not resolved before image acquisition')
-            checkout(METERING_REPO, CACHE / 'metering', resolved_head)
-            fetched = run(['git', '-C', CACHE / 'metering', 'rev-parse', 'FETCH_HEAD'], True)
-            revision = run(['git', '-C', CACHE / 'metering', 'rev-parse', 'HEAD'], True)
-            if not re.fullmatch(r'[0-9a-f]{40}', revision):
-                raise ValueError('Source branch did not resolve to a full commit')
-            if fetched != resolved_head or revision != resolved_head:
-                raise ValueError('Source branch head changed after preflight; retry the install')
-            verify_metering_tree(resolved_head)
-            args.metering_revision = revision
-            # A resolved branch head is not known at parse time; re-check it
-            # against the MaaS HTTPS contract before handing it the bundle.
-            if ((args.maas_tls_bundle or args.maas_tls_self_signed)
-                    and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS):
-                raise ValueError('MaaS TLS requires a PriceTag revision that supports MAAS_API_CA_FILE')
-        else:
-            checkout(METERING_REPO, CACHE / 'metering', revision)
-            verify_metering_tree(revision)
-        print(f'  metering: {branch or "commit"} -> {revision}', flush=True)
+        checkout(METERING_REPO, CACHE / 'metering', revision)
+        head = run(['git', '-C', CACHE / 'metering', 'rev-parse', 'HEAD'], True)
+        if head != revision:
+            raise ValueError('Source checkout does not match the requested commit')
+        verify_metering_tree(revision)
+        print(f'  metering: commit -> {revision}', flush=True)
         run([sys.executable, ROOT / 'scripts/pricetag/build-metering', '--source', CACHE / 'metering',
              '--revision', args.metering_revision, '--tag', METERING_IMAGE,
              '--platform', 'linux/' + arch], label='Building PriceTag')
@@ -554,7 +491,7 @@ def validate_private_bundle(bundle):
 
 
 def remove_deployed_maas_bundle():
-    """Remove a copied generated bundle when installation fails."""
+    """Remove a generated bundle copied by prepare.py before services start."""
     from maas_transport import CA_DIR, TLS_DIR
     for path in (DEPLOY / TLS_DIR / 'server.pem', DEPLOY / TLS_DIR / 'server.key',
                  DEPLOY / CA_DIR / 'ca.pem'):
@@ -563,7 +500,8 @@ def remove_deployed_maas_bundle():
         except FileNotFoundError:
             pass
         except OSError as error:
-            print(f'warning: could not remove generated MaaS TLS file {path}: {error}', file=sys.stderr)
+            print(f'warning: could not remove generated MaaS TLS file {path}: {error}',
+                  file=sys.stderr)
     for directory in (DEPLOY / TLS_DIR, DEPLOY / CA_DIR):
         try:
             directory.rmdir()
@@ -596,7 +534,7 @@ def validate_deployed_maas_bundle(bundle):
 
 @contextlib.contextmanager
 def generated_maas_bundle():
-    """Create and validate a self-signed MaaS bundle; remove staging and roll back failures."""
+    """Create and validate a self-signed MaaS bundle, then remove its staging copy."""
     from maas_transport import MAAS_TLS_NAMES
     from tls_bundle import validate_maas_bundle
     # /run is a root-owned, non-persistent directory on the target host. The
@@ -610,6 +548,7 @@ def generated_maas_bundle():
         raise ValueError(f'could not create MaaS TLS staging directory under /run: {error}') from error
     failure = None
     interrupted = False
+    phase = {'started': False}
     try:
         info = staging.lstat()
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
@@ -629,14 +568,16 @@ def generated_maas_bundle():
         for name in MAAS_TLS_NAMES:
             validate_maas_bundle(bundle, name)
         validate_private_bundle(bundle)
-        yield bundle
+        yield bundle, phase
     except Exception as error:
         failure = error
-        remove_deployed_maas_bundle()
+        if not phase['started']:
+            remove_deployed_maas_bundle()
         raise
     except BaseException:
         interrupted = True
-        remove_deployed_maas_bundle()
+        if not phase['started']:
+            remove_deployed_maas_bundle()
         raise
     finally:
         try:
@@ -666,7 +607,7 @@ def install(args):
     print('  MaaS       ' + args.maas_image)
     print('  PriceTag   ' + (METERING_IMAGE if args.image_mode == 'source' else args.metering_image))
     if args.image_mode == 'source':
-        print('  PriceTag ref ' + (args.metering_branch or args.metering_revision))
+        print('  PriceTag ref ' + args.metering_revision)
     if args.maas_tls_self_signed:
         print('  MaaS TLS   self-signed (generated at install)')
     elif args.maas_tls_bundle:
@@ -678,8 +619,7 @@ def install(args):
     print('  3. Build/pull images        6. Start and verify services')
     if args.plan:
         print('Expected MaaS commit: ' + args.maas_revision)
-        if not args.metering_branch:
-            print('Expected PriceTag commit: ' + args.metering_revision)
+        print('Expected PriceTag commit: ' + args.metering_revision)
         return
     if args.maas_database_url_file is not None:
         try:
@@ -709,13 +649,13 @@ def install(args):
     if not args.yes and input('Install on this host? Type install: ').strip() != 'install':
         raise ValueError('installation cancelled')
     if args.maas_tls_self_signed:
-        with generated_maas_bundle() as bundle:
+        with generated_maas_bundle() as (bundle, phase):
             preflight(args.mode, args.metering_revision, bundle, True)
-            return _install_host(args, helper, prepared, bundle)
+            return _install_host(args, helper, prepared, bundle, phase)
     return _install_host(args, helper, prepared)
 
 
-def _install_host(args, helper, prepared, generated_bundle=None):
+def _install_host(args, helper, prepared, generated_bundle=None, bundle_phase=None):
     maas_tls_bundle = generated_bundle if generated_bundle is not None else args.maas_tls_bundle
     arch = {'x86_64': 'amd64', 'aarch64': 'arm64'}.get(platform.machine())
     if not arch:
@@ -785,6 +725,11 @@ def _install_host(args, helper, prepared, generated_bundle=None):
     # start runs maas-ready.py, which makes a real HTTPS request through the
     # deployed MaaS CA, so the mounted certificate/key/CA are exercised.
     run([ROOT / 'scripts/pricetag/start'], label='Starting PostgreSQL, MaaS, PriceTag and Praxis')
+    if bundle_phase is not None:
+        # Services are now running and reference the deployed bundle. If the
+        # public HTTPS check fails, keep the bundle so ``scripts/pricetag/start``
+        # can be retried without regenerating the MaaS certificate.
+        bundle_phase['started'] = True
     run(['curl', '--noproxy', '*', '--fail', '--silent', '--show-error', '--cacert',
          DEPLOY / 'ca.pem', 'https://localhost:8443/login', '--output', '/dev/null'])
     print('\nInstallation complete\n' + '=' * 54)
@@ -814,7 +759,6 @@ def main():
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
             raise ValueError('Another installer is running') from None
-        resolve_metering_branch(args)
         preflight(args.mode, args.metering_revision, args.maas_tls_bundle, args.maas_tls_self_signed)
         install(args)
 
@@ -828,9 +772,10 @@ def cli():
         print(str(error) or type(error).__name__, file=sys.stderr)
         if LOG_PATH:
             print(f'Details: sudo tail -n 80 {LOG_PATH}', file=sys.stderr)
-        print('No files or volumes were automatically deleted. A generated self-signed MaaS bundle is '
-              'removed on failure. Fix the failed stage and use the manual steps; if configuration was '
-              'already prepared, inspect it before running sudo scripts/pricetag/start.', file=sys.stderr)
+        print('No files or volumes were automatically deleted. A generated self-signed MaaS bundle '
+              'remains after a post-start failure so sudo scripts/pricetag/start can be retried. '
+              'Fix the failed stage and use the manual steps; if configuration was already prepared, '
+              'inspect it before starting.', file=sys.stderr)
         sys.exit(1)
     finally:
         if LOG is not None:
