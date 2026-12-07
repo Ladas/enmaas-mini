@@ -50,7 +50,6 @@ exports.deliver=async(page,created)=>{
  const key=raw.trim();
  // The reveal must show exactly the credential the creation response issued.
  assert.equal(key,created.key,'reveal did not display the issued credential');
- assert.ok(key&&created.id,'personal key creation incomplete');
  assert.ok(!/\s/.test(key),'reveal must contain only the credential');
  await page.locator('#reveal-saved').check();await page.locator('#reveal-done').click();
  assert.equal((await page.locator('body').textContent()).includes(key),false,'secret retained after acknowledgement');

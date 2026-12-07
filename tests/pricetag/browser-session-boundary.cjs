@@ -38,7 +38,7 @@ let stage='setup';
   // The redesigned account page has no impersonation banner; the scoped
   // identity is presented in the page header instead.
   await page.locator('#who-name').waitFor({state:'visible'});
-  assert.match(await page.locator('#who-name').textContent(),/alice/i);
+  assert.match(await page.locator('#who-name').textContent(),/^\s*alice\s*$/i);
   await page.locator('#kpi-spend').waitFor({state:'visible'});
   const keyResponse=await page.context().request.post(base+'/me/keys',{headers:{Origin:base},data:{name:'forbidden-impersonated-key',expiresIn:'1h'},maxRedirects:0});assert.equal(keyResponse.status(),403);
   stage='return to administrator';
