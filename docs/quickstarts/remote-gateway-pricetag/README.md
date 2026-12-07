@@ -92,7 +92,7 @@ whose personal-key page is **My keys** (`/management`). The candidate uses
 | `--metering-database-url-file PATH` | Use an existing external metering database; both database flags are required together. |
 | `--oidc-config PATH` | Private OIDC configuration; requires a compatible PriceTag source revision. |
 | `--tls-bundle PATH` | Validated server certificate, private key and CA bundle for the public Praxis listener. |
-| `--maas-tls-bundle PATH` | Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. Requires a PriceTag build that supports `MAAS_API_CA_FILE`. |
+| `--maas-tls-bundle PATH` | **Required.** Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. The pinned PriceTag revision refuses unverified private HTTP MaaS validation. |
 
 External setup accepts one or both APIs; one key must cover the selected APIs.
 Credentials and model presets are checked before installation. Prices are loaded

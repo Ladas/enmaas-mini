@@ -35,10 +35,20 @@ let stage='setup';
   stage='cross-origin session writes denied';
   for(const route of ['/admin/impersonate?as=alice','/logout']){const response=await page.context().request.post(base+route,{headers:{Origin:'https://attacker.invalid'},maxRedirects:0});console.log('Cross-origin '+route.split('?')[0]+' HTTP '+response.status());assert.equal(response.status(),403);}
   stage='confirm scoped view';await confirmDashboard('/account');assert.equal((await who()).user,'alice');assert.equal((await who()).impersonating,true);
-  await page.locator('#account-impersonation').waitFor({state:'visible'});await page.locator('#kpi-budget-note').waitFor({state:'visible'});
-  assert.ok(await page.evaluate(()=>document.querySelector('#account-impersonation').getBoundingClientRect().bottom <= document.querySelector('#kpi-budget-note').getBoundingClientRect().top),'impersonation must precede budget');
+  // The redesigned account page has no impersonation banner; the scoped
+  // identity is presented in the page header instead.
+  await page.locator('#who-name').waitFor({state:'visible'});
+  assert.match(await page.locator('#who-name').textContent(),/alice/i);
+  await page.locator('#kpi-spend').waitFor({state:'visible'});
   const keyResponse=await page.context().request.post(base+'/me/keys',{headers:{Origin:base},data:{name:'forbidden-impersonated-key',expiresIn:'1h'},maxRedirects:0});assert.equal(keyResponse.status(),403);
-  stage='return to administrator';await page.locator('#account-impersonation').getByRole('link',{name:'Return to administrator view',exact:true}).click();await dialog.waitFor();assert.equal((await who()).user,'alice');await confirmDashboard();assert.equal((await who()).user,'admin');assert.equal((await who()).impersonating,false);
+  stage='return to administrator';
+  // The banner link is gone; clearing the scoped view goes through the same
+  // confirmation-protected impersonation endpoint without a target.
+  const returned=await page.goto(base+'/admin/impersonate');
+  assert.ok(returned&&returned.status()===200,'impersonation confirmation page must render');
+  await page.getByRole('heading',{name:'Change dashboard view'}).waitFor();
+  assert.equal((await who()).user,'alice');
+  await confirmDashboard();assert.equal((await who()).user,'admin');assert.equal((await who()).impersonating,false);
   stage='direct URL retains GET confirmation fallback';const fallback=await page.goto(base+'/admin/impersonate?as=admin');
   assert.equal(fallback.status(),200);assert.match(fallback.headers()['content-security-policy'],/default-src 'none'/);
   assert.equal(await page.evaluate(async()=>{try{await fetch('/api/v1/whoami');return false;}catch{return true;}}),true,'confirmation CSP must deny script-initiated API access');

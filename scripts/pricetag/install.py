@@ -158,13 +158,20 @@ def checkout(repository, directory, revision=None):
         run(['git', '-C', directory, 'checkout', '--detach', 'FETCH_HEAD'])
 
 
-def preflight(mode):
+def preflight(mode, metering_revision=None, maas_tls_bundle=None):
     if os.geteuid() != 0:
         raise ValueError('run with sudo on the RHEL host')
     if not re.search(r'^ID="?rhel"?$', Path('/etc/os-release').read_text(), re.M):
         raise ValueError('this installer supports RHEL only')
     if mode == 'mock' and not (ROOT / 'tests/common/provider.py').is_file():
         raise ValueError('incomplete checkout: tests/common/provider.py is required for mock mode')
+    # The pinned PriceTag revisions include the auth/TLS hardening from
+    # pricetag-metering PR #170 and refuse unverified private HTTP MaaS
+    # validation, so the verified listener must be configured before any host
+    # change rather than failing once the services start.
+    if metering_revision in TLS_CAPABLE_METERING_REVISIONS and maas_tls_bundle is None:
+        raise ValueError('--maas-tls-bundle is required: this PriceTag revision rejects '
+                         'unverified private HTTP MaaS validation')
     for path in (DEPLOY, ADMIN):
         if path.exists() or path.is_symlink():
             raise ValueError(f'{path} already exists; this is a fresh installer, not an upgrade command')
@@ -411,6 +418,10 @@ def acquire_images(args, arch):
             if not re.fullmatch(r'[0-9a-f]{40}', revision):
                 raise ValueError('Source branch did not resolve to a full commit')
             args.metering_revision = revision
+            # A resolved branch head is not known at parse time; re-check it
+            # against the MaaS HTTPS contract before handing it the bundle.
+            if args.maas_tls_bundle and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
+                raise ValueError('--maas-tls-bundle requires a PriceTag revision that supports MAAS_API_CA_FILE')
         print(f'  metering: {branch or "commit"} -> {revision}', flush=True)
         run([sys.executable, ROOT / 'scripts/pricetag/build-metering', '--source', CACHE / 'metering',
              '--revision', args.metering_revision, '--tag', METERING_IMAGE,
@@ -494,7 +505,7 @@ def install(args):
             validate_tls_bundle(args.tls_bundle, args.hostname)
         if args.maas_tls_bundle:
             validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST)
-    preflight(args.mode)
+    preflight(args.mode, args.metering_revision, args.maas_tls_bundle)
     helper = provider_module()
     stage(1, 'Validate provider setup')
     prepared = collect_providers(args, helper)
@@ -584,7 +595,7 @@ def main():
     if args.plan:
         install(args)
         return
-    preflight(args.mode)
+    preflight(args.mode, args.metering_revision, args.maas_tls_bundle)
     os.umask(0o077)
     fd = os.open('/run/pricetag-installer.lock', os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     with os.fdopen(fd, 'w') as lock:

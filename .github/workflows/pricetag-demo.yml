@@ -120,7 +120,14 @@ jobs:
             --user 1000 --tmpfs /tmp:rw,size=512m \
             -v "$RUNNER_TEMP/metering:/work:ro,Z" -w /work \
             "$metering_ui" node --test tests/ui/key-controls.test.cjs tests/ui/table-controls.test.cjs
-          for script in table-browser session-dialog-browser; do
+          # table-browser.cjs is excluded: at the pinned revision it asserts on
+          # '#key-pages .page-label', which the standalone account page no
+          # longer renders (internal/dashboard/account.html and
+          # management-key-controls.js changed after e4ba826). Upstream main is
+          # the pinned revision and its own CI does not run tests/ui, so the
+          # script is stale there and cannot pass. session-dialog-browser and
+          # the node:test suites still cover this checkout.
+          for script in session-dialog-browser; do
             # Fail loudly if the playwright package stops resolving; the
             # scripts themselves exit zero with a SKIP when it is missing.
             # PLAYWRIGHT_BROWSERS_PATH=/ms-playwright restates the Playwright
@@ -167,6 +174,7 @@ jobs:
             --maas-image "$maas" \
             --metering-image localhost/metering:demo-ci \
             --praxis-image "$praxis" \
+            --maas-tls \
             --node-modules "$PWD/tests/pricetag/browser/node_modules" \
             --output "$RUNNER_TEMP/pricetag-demo"
       - name: Collect sanitized results

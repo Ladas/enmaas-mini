@@ -145,6 +145,11 @@ def main():
                 tls_metering = ('MAAS_API_CA_FILE=/etc/pricetag-maas-ca/ca.pem\nDEPLOYMENT_MODE=standalone\n'
                                 f'MANAGEMENT_PUBLIC_ORIGIN={METERING_ORIGIN}\n'
                                 f'MANAGEMENT_API_SECRET={secrets.token_hex(32)}\n')
+            else:
+                # The pinned PriceTag revision refuses unverified private HTTP
+                # MaaS validation. This fixture's plaintext mode exists only to
+                # exercise the legacy path, so opt in explicitly.
+                tls_metering = 'MAAS_VALIDATE_ALLOW_HTTP=true\n'
             env.write_text(f'DATABASE_URL=postgres://postgres:{password}@db:5432/metering?sslmode=disable\n'
                            'M2M_AUTH_REQUIRED=true\nM2M_SHARED_SECRET=' + secrets.token_hex(32) + '\n'
                            'SESSION_SECRET=' + secrets.token_hex(32) + '\n'
