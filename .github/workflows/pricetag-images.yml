@@ -6,10 +6,21 @@ on:
       - .github/workflows/pricetag-images.yml
       - configs/pricetag/Containerfile.metering
       - scripts/ci/image_ref.py
+      - scripts/common/unified_config.py
+      - scripts/pricetag/gateway.py
       - scripts/pricetag/install.py
       - scripts/pricetag/build-metering
+      - scripts/pricetag/maas-key
+      - scripts/pricetag/maas-ready.py
+      - scripts/pricetag/maas_transport.py
+      - scripts/pricetag/oidc_config.py
+      - scripts/pricetag/prepare.py
+      - scripts/pricetag/tls_bundle.py
+      - scripts/remote-gateway/credentials
+      - tests/pricetag/component-images-tls.py
       - tests/pricetag/component-images.py
       - tests/pricetag/maas-contract.py
+      - tests/pricetag/maas_tls_fixture.py
   push:
     branches: [main]
     paths:
@@ -41,6 +52,7 @@ jobs:
       # the installer pins the published quay.io/redhat-et/enmaas-api image.
       METERING_REVISION: e4ba826d5b1469d7f1167428792e498ffb4d92c7
       METERING_IMAGE: quay.io/redhat-et/secure-single-server-pricetag-metering
+      TLS_METERING_REVISION: 20fa70499a0b02e49d0d54abae99854c77760e7c
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
@@ -72,6 +84,7 @@ jobs:
           test "$(sudo podman image inspect localhost/metering:ci --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$METERING_REVISION"
           test "$(sudo podman image inspect localhost/metering:ci --format '{{.Architecture}}')" = amd64
       - name: Test the metering image with the pinned MaaS image and PostgreSQL
+        id: component_http
         run: |
           set -euo pipefail
           # Read the installer's immutable MaaS pin without importing it.
@@ -82,6 +95,44 @@ jobs:
           test "$(sudo podman image inspect "$maas" --format '{{.Architecture}}')" = amd64
           sudo python3 tests/pricetag/maas-contract.py --image "$maas" --report "$RUNNER_TEMP/maas-contract.json"
           sudo python3 tests/pricetag/component-images.py --maas-image "$maas" --metering-image localhost/metering:ci
+          printf 'maas_image=%s\n' "$maas" >> "$GITHUB_OUTPUT"
+      - name: Fetch PriceTag source for TLS client tests
+        id: tls_source
+        if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref != 'refs/heads/main')
+        shell: bash
+        run: |
+          set -euo pipefail
+          directory="${RUNNER_TEMP}/metering-source"
+          tls_source="${RUNNER_TEMP}/tls-metering-source"
+          git -C "$directory" fetch --depth=1 origin "$TLS_METERING_REVISION"
+          test "$(git -C "$directory" rev-parse FETCH_HEAD)" = "$TLS_METERING_REVISION"
+          mkdir "$tls_source"
+          git -C "$directory" archive "$TLS_METERING_REVISION" | tar -xf - -C "$tls_source"
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        if: steps.tls_source.outcome == 'success'
+        with:
+          go-version-file: ${{ runner.temp }}/tls-metering-source/go.mod
+          cache: false
+      - name: Test PriceTag TLS trust and packaged MaaS HTTPS login
+        if: steps.tls_source.outcome == 'success'
+        shell: bash
+        env:
+          MAAS_IMAGE: ${{ steps.component_http.outputs.maas_image }}
+        run: |
+          set -euo pipefail
+          test -n "$MAAS_IMAGE"
+          python3 tests/pricetag/component-images-tls.py
+          # Cover TLS verification directly in PriceTag, separately from the
+          # packaged application's wrong-CA rejection and same-key success.
+          (cd "${RUNNER_TEMP}/tls-metering-source" && GOTOOLCHAIN=local go test -mod=readonly -count=1 -v ./internal/maasapi)
+          digest='sha256:2b158902213be0350049643d228fe7ca22ad54a9fe85b4aa306b48f642d0dce0'
+          image="quay.io/redhat-et/pricetag-metering@${digest}"
+          sudo podman pull --platform linux/amd64 "$image"
+          test "$(sudo podman image inspect "$image" --format '{{.Digest}}')" = "$digest"
+          test "$(sudo podman image inspect "$image" --format '{{.Os}}/{{.Architecture}}')" = linux/amd64
+          test "$(sudo podman image inspect "$image" --format '{{index .Labels "org.opencontainers.image.revision"}}')" = "$TLS_METERING_REVISION"
+          test "$(sudo podman image inspect "$image" --format '{{index .Labels "org.opencontainers.image.source"}}')" = 'https://github.com/redhat-et/pricetag-metering'
+          sudo python3 tests/pricetag/component-images.py --maas-image "$MAAS_IMAGE" --metering-image "$image" --maas-tls
       - name: Publish tested metering image
         if: github.repository == 'redhat-et/enmaas-mini' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
         env:
