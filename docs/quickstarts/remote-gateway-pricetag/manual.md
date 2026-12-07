@@ -159,6 +159,60 @@ service-to-service authentication is separate hardening work.
 
 </details>
 
+## Private MaaS HTTPS
+
+For a fresh deployment with the published Go MaaS image and a PriceTag build
+that supports `MAAS_API_CA_FILE`, add `--maas-tls-bundle /root/maas-tls` to
+the [installer](README.md) or to the `prepare.py` command above. For example,
+use `--image-mode source --metering-revision
+20fa70499a0b02e49d0d54abae99854c77760e7c` with the installer to select the
+post-hardening PriceTag revision. If selecting a published PriceTag instead,
+supply its immutable digest and source revision through the existing image
+options. The released legacy PriceTag default lacks the CA setting.
+
+Supply a dedicated MaaS server bundle in a protected, root-owned directory.
+
+- `server.pem` contains the server leaf followed by any intermediate certificates.
+  The leaf needs serverAuth and SANs for `pricetag-maas`, `localhost` and
+  `127.0.0.1`.
+- `server.key` contains the matching private key, mode 0600 or 0400.
+- `ca.pem` contains public PEM certificates only. Mini rejects private keys and
+  other PEM material. PriceTag and Praxis each mount only the validated CA
+  file. Keep the CA signing key outside the deployment.
+
+The installer validates the chain, names, key and remaining lifetime before
+preparing services. This bundle is separate from the gateway’s `--tls-bundle`.
+PriceTag and both Praxis authentication chains use
+`https://pricetag-maas:8080`. Host readiness and key tools use
+`https://127.0.0.1:18086` and the prepared MaaS CA. Operators using the tools
+through the standard local commands need no new arguments. For a direct
+health check on the host:
+
+```bash
+sudo curl --noproxy '*' --fail --cacert /etc/praxis-pricetag/maas-ca/ca.pem \
+  https://127.0.0.1:18086/health
+```
+
+TLS verifies the MaaS server and encrypts the connection. Trusted caller
+headers and authorization continue to rely on the private service boundary.
+A normal repeat start uses the saved transport and retains keys and database
+state. Use the existing install guards for an already prepared directory.
+For same-CA renewal, schedule downtime. With MaaS stopped, back up and replace
+the managed leaf/key under
+`/etc/praxis-pricetag/maas-tls/`, preserving ownership, mode and SELinux
+labels. The normal start command verifies the managed certificate, key, CA and
+required names before making service changes. Verify the host and private
+callers after startup, and retain the protected backup until the new pair is accepted.
+A CA change requires distributing the new trust bundle to callers and
+restarting them before the old CA can be retired. Plan any migration of an
+existing HTTP installation as a separate backup and cutover operation.
+
+The standalone PriceTag validator and Mini's host tools refuse redirects for
+these requests. The pinned Praxis key-validation filter retains its upstream
+redirect behavior. Mini uses
+the direct MaaS validation route, which returns a terminal response. Strict
+redirect rejection in Praxis is separate from this deployment configuration.
+
 ## 4. Verify services
 
 ```console

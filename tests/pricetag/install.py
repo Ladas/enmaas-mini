@@ -499,6 +499,21 @@ class InstallTest(unittest.TestCase):
                        if str(ROOT / 'scripts/pricetag/prepare.py') in list(map(str, c.args[0])))
         self.assertEqual(prepare[prepare.index('--praxis-image') + 1], 'sha256:' + 'a' * 64)
 
+    def test_maas_tls_bundle_requires_compatible_metering_and_validates_before_host_changes(self):
+        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+        import tls_bundle
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.image_args('--maas-tls-bundle', '/root/maas-tls')
+        args = self.image_args('--maas-tls-bundle', '/root/maas-tls',
+                               '--image-mode', 'source', '--metering-revision', 'a' * 40)
+        args.plan, args.yes = False, True
+        with patch.object(tls_bundle, 'validate_maas_bundle', side_effect=ValueError('fixture invalid bundle')) as validate, \
+             patch.object(installer, 'preflight') as preflight, contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'fixture invalid bundle'):
+                installer.install(args)
+        validate.assert_called_once_with(Path('/root/maas-tls'), 'pricetag-maas')
+        preflight.assert_not_called()
+
     def test_build_output_is_private_and_capture_still_returns_values(self):
         with tempfile.TemporaryDirectory() as directory, \
                 patch.object(installer, 'LOG', None), patch.object(installer, 'LOG_PATH', None):
