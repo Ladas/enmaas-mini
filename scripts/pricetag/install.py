@@ -21,11 +21,22 @@ ROOT = Path(__file__).resolve().parents[2]
 # b169f5a includes the EnMaaS bulk-revoke route registered by maas-api #3.
 MAAS_COMMIT = 'b169f5a725c30edfb2aafaa289d3621ffaf27345'
 # Published image provenance remains separate from the source-build candidate.
-METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
+# redhat-et/pricetag-metering publishes quay.io/redhat-et/pricetag-metering
+# itself; this repository consumes that image and no longer builds or
+# publishes a metering image of its own.
+METERING_COMMIT = '20fa70499a0b02e49d0d54abae99854c77760e7c'
+# The retired Ladas-fork published build: no OIDC handler and no
+# MAAS_API_CA_FILE support. Retained only to reject explicit selection.
+LEGACY_METERING_COMMIT = 'ce9c6c51b8dff178637003945b517255c54fc853'
 # The metering source line is the standalone-management branch of
 # redhat-et/pricetag-metering; PR #149 merged, and main also carries the
 # pinned revision. The branch remains the reviewed integration line.
-SOURCE_METERING_COMMIT = 'e4ba826d5b1469d7f1167428792e498ffb4d92c7'
+SOURCE_METERING_COMMIT = '20fa70499a0b02e49d0d54abae99854c77760e7c'
+# PriceTag revisions verified to support the private MaaS HTTPS contract
+# (MAAS_API_CA_FILE). --maas-tls-bundle is refused for anything else, because
+# prepare.py would otherwise emit MAAS_API_URL/MAAS_API_CA_FILE for a build
+# that cannot validate the MaaS certificate.
+TLS_CAPABLE_METERING_REVISIONS = (METERING_COMMIT, SOURCE_METERING_COMMIT)
 METERING_REPO = 'https://github.com/redhat-et/pricetag-metering.git'
 METERING_BRANCH = 'standalone-management'
 PRAXIS_IMAGE = 'quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc'
@@ -34,7 +45,7 @@ PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'
 # stale label behind (build-metering derives its standalone default the same way).
 METERING_IMAGE = 'localhost/pricetag-metering:standalone-' + SOURCE_METERING_COMMIT[:7]
 PUBLISHED_MAAS_IMAGE = 'quay.io/redhat-et/enmaas-api@sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878'
-PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35f54c30c2c387b3bf298b66f3b84a4110ddf3a78a204c7d59c5de2f1a'
+PUBLISHED_METERING_IMAGE = 'quay.io/redhat-et/pricetag-metering@sha256:2b158902213be0350049643d228fe7ca22ad54a9fe85b4aa306b48f642d0dce0'
 CACHE = Path('/var/cache/pricetag-installer')
 DEPLOY = Path('/etc/praxis-pricetag')
 ADMIN = Path('/root/pricetag-admin')
@@ -348,8 +359,8 @@ def parse_args(argv=None):
             setattr(args, component + '_revision', expected)
         if not re.fullmatch(r'[0-9a-f]{40}', getattr(args, component + '_revision')):
             p.error('--' + component + '-revision must be a full lowercase Git commit SHA')
-    if args.maas_tls_bundle and args.metering_revision == METERING_COMMIT:
-        p.error('--maas-tls-bundle requires a PriceTag build that supports MAAS_API_CA_FILE')
+    if args.maas_tls_bundle and args.metering_revision not in TLS_CAPABLE_METERING_REVISIONS:
+        p.error('--maas-tls-bundle requires a PriceTag revision that supports MAAS_API_CA_FILE')
     args.provider = list(dict.fromkeys(args.provider))
     return args
 
@@ -471,7 +482,7 @@ def install(args):
         except (OSError, ValueError) as error:
             raise ValueError(str(error)) from None
     if args.oidc_config is not None:
-        if args.metering_revision == 'ce9c6c51b8dff178637003945b517255c54fc853':
+        if args.metering_revision == LEGACY_METERING_COMMIT:
             raise ValueError('This metering revision has no OIDC handler; select the tested source-build candidate')
         from oidc_config import load as load_oidc
         load_oidc(args.oidc_config, f'https://{args.hostname}:8443')

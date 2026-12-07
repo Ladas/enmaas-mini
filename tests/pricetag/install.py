@@ -108,8 +108,11 @@ class InstallTest(unittest.TestCase):
             self.assertEqual(mock.mode,'mock')
 
     def test_oidc_rejects_known_published_revision_without_handler(self):
+        # The current published pin has an OIDC handler; only the retired
+        # Ladas-fork build must still be refused when selected explicitly.
         args = installer.parse_args(['--mode','mock','--hostname','gateway.example',
-            '--oidc-config','/root/oidc.json','--image-mode','published','--yes'])
+            '--oidc-config','/root/oidc.json','--image-mode','published','--yes',
+            '--metering-revision', installer.LEGACY_METERING_COMMIT])
         with contextlib.redirect_stdout(io.StringIO()), self.assertRaisesRegex(ValueError,'source'):
             installer.install(args)
 
@@ -502,10 +505,12 @@ class InstallTest(unittest.TestCase):
     def test_maas_tls_bundle_requires_compatible_metering_and_validates_before_host_changes(self):
         sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
         import tls_bundle
+        # The current published pin supports MAAS_API_CA_FILE, so only the
+        # retired Ladas-fork build is still refused.
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
-            self.image_args('--maas-tls-bundle', '/root/maas-tls')
-        args = self.image_args('--maas-tls-bundle', '/root/maas-tls',
-                               '--image-mode', 'source', '--metering-revision', 'a' * 40)
+            self.image_args('--maas-tls-bundle', '/root/maas-tls',
+                            '--metering-revision', installer.LEGACY_METERING_COMMIT)
+        args = self.image_args('--maas-tls-bundle', '/root/maas-tls')
         args.plan, args.yes = False, True
         with patch.object(tls_bundle, 'validate_maas_bundle', side_effect=ValueError('fixture invalid bundle')) as validate, \
              patch.object(installer, 'preflight') as preflight, contextlib.redirect_stdout(io.StringIO()):

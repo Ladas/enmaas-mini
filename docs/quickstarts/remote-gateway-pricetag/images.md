@@ -36,7 +36,7 @@ Publication repositories:
 ```text
 quay.io/redhat-et/praxis-ai
 quay.io/redhat-et/enmaas-api
-quay.io/redhat-et/secure-single-server-pricetag-metering
+quay.io/redhat-et/pricetag-metering
 ```
 
 The published images target `linux/amd64`. They are pinned in
@@ -73,8 +73,12 @@ image has **My keys** at `/management`. The branch resolves to a full commit
 before building, recorded in the image label and checked on import.
 
 For the exact reviewed candidate, use
-`--metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`
+`--metering-revision 20fa70499a0b02e49d0d54abae99854c77760e7c`
 with source mode. Branch mode may include later commits.
+
+This revision rejects unverified private HTTP MaaS validation, so source builds
+of it also require `--maas-tls-bundle`; see
+[private MaaS HTTPS](manual.md#private-maas-https).
 
 ```console
 cd ~/secure-single-server
