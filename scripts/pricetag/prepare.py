@@ -17,8 +17,10 @@ import unicodedata
 from urllib.parse import parse_qsl, quote, unquote, urlsplit, urlunsplit
 
 from gateway import render
+from maas_transport import CA_DIR, MAAS_HOST, TLS_DIR, VALIDATE_PATH, origin, server_tls
 from oidc_config import load as load_oidc
 from tls_bundle import validate as validate_tls_bundle
+from tls_bundle import validate_maas_bundle
 
 ROOT = Path(__file__).resolve().parents[2]
 # 17.12-fips pinned per architecture: registry.access.redhat.com fails
@@ -314,6 +316,7 @@ def main():
                         help='private file containing a URL to the existing external metering database')
     parser.add_argument('--external-database-ca-file', type=Path,
                         help='CA certificate used when the external URL sets sslmode=verify-full')
+    parser.add_argument('--maas-tls-bundle', type=Path, help='separate server.pem, server.key and ca.pem for MaaS')
     parser.add_argument('--tls-bundle', type=Path, help='pre-issued server.pem, server.key and ca.pem; never a CA signing key')
     parser.add_argument('--oidc-config', type=Path, help='private root-owned JSON for optional external browser SSO')
     parser.add_argument('--price-sources', type=Path, required=True,
@@ -346,6 +349,9 @@ def main():
     elif args.external_database_ca_file is not None:
         parser.error('--external-database-ca-file requires both external database URL files')
     tls_files = validate_tls_bundle(args.tls_bundle, args.hostname) if args.tls_bundle else None
+    maas_tls = validate_maas_bundle(args.maas_tls_bundle, MAAS_HOST) if args.maas_tls_bundle else None
+    maas_origin = origin(maas_tls is not None)
+    validator_url = maas_origin + VALIDATE_PATH
     oidc_env, oidc_ca, oidc_host = load_oidc(args.oidc_config, f'https://{args.hostname}:8443') if args.oidc_config else ({}, None, None)
     for directory in (args.directory, args.admin_directory):
         if not directory.is_absolute() or re.search(r'[\s%]', str(directory)) or directory.exists():
@@ -367,7 +373,7 @@ def main():
     config = render(original, models,
                     list(dict.fromkeys([f'https://{args.hostname}:8443', 'https://localhost:8443'])),
                     metrics_address=praxis_metrics_address(family),
-                    body_authoritative=praxis_body_authoritative(family))
+                    body_authoritative=praxis_body_authoritative(family), maas_validate_url=validator_url)
     sources = json.loads(args.price_sources.read_text())
     if not isinstance(sources, dict) or any(not isinstance(v, str) for v in sources.values()):
         parser.error('price-sources must map aliases to model names')
@@ -400,6 +406,24 @@ def main():
     units = args.directory / 'quadlets'
     bundle.mkdir(mode=0o750)
     units.mkdir(mode=0o750)
+    maas_key_mount = maas_ca_mount = praxis_trust = ''
+    metering_tls = {}
+    if maas_tls:
+        cert, key, ca_bytes = maas_tls
+        server = args.directory / TLS_DIR
+        trust = args.directory / CA_DIR
+        server.mkdir()
+        trust.mkdir()
+        shutil.copyfile(cert, server / 'server.pem')
+        shutil.copyfile(key, server / 'server.key')
+        (trust / 'ca.pem').write_bytes(ca_bytes)
+        (args.directory / 'praxis-family').write_text(family + '\n')
+        maas_key_mount = f'Volume={server}:/etc/{MAAS_HOST}-tls:ro\n'
+        maas_ca_mount = f'Volume={trust / "ca.pem"}:/etc/{MAAS_HOST}-ca/ca.pem:ro\n'
+        # The pinned Praxis TLS client loads both its image CA file and the MaaS CA directory.
+        praxis_trust = (maas_ca_mount + 'Environment=SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt\n'
+                        + f'Environment=SSL_CERT_DIR=/etc/{MAAS_HOST}-ca\n')
+        metering_tls = {'MAAS_API_URL': maas_origin, 'MAAS_API_CA_FILE': f'/etc/{MAAS_HOST}-ca/ca.pem'}
     credential = ROOT / 'scripts/remote-gateway/credentials'
 
     def credentials(*options):
@@ -463,12 +487,12 @@ def main():
         'WELCOME_DASHBOARD_URL': f'https://{args.hostname}:8443',
         'DEFAULT_KEY_EXPIRY_HOURS': '2160', 'MAX_KEY_EXPIRY_HOURS': '2160',
         'GATEWAY_MODELS_FILE': '/etc/gateway-catalog/models.json',
-        'KEY_SERVICE_URL': 'http://pricetag-maas:8080',
+        'KEY_SERVICE_URL': maas_origin,
         'KEY_SERVICE_USER_HEADER': 'X-MaaS-Username',
         'KEY_SERVICE_GROUPS_HEADER': 'X-MaaS-Group',
         'PARTNER_USER_KEY_GROUP': 'system:authenticated',
         'SUPERADMIN_USERS': 'admin', 'MONTHLY_TOKEN_QUOTA': '10000000000', 'TZ': 'UTC',
-        'MAAS_VALIDATE_URL': 'http://pricetag-maas:8080/internal/v1/api-keys/validate', **oidc_env})
+        'MAAS_VALIDATE_URL': validator_url, **oidc_env, **metering_tls})
     if oidc_ca is not None:
         shutil.copyfile(oidc_ca, args.directory / 'oidc-ca.pem')
     (args.directory / 'm2m-secret').write_text(m2m_secret + '\n')
@@ -486,7 +510,8 @@ def main():
                      'MAAS_DEPLOYMENT_PROFILE': 'enmaas', 'MAAS_SUBSCRIPTION_MODE': 'standalone',
                      'MAAS_ADMIN_USERS': 'admin', 'API_KEY_MAX_EXPIRATION_DAYS': '90',
                      'ADDRESS': '0.0.0.0:8080', 'SECURE': 'false',
-                     'METRICS_SECURE': 'false', 'METRICS_PORT': '9000'})
+                     'METRICS_SECURE': 'false', 'METRICS_PORT': '9000',
+                     **(server_tls() if maas_tls else {})})
     (args.directory / 'sample-users').write_text('yes\n' if args.sample_users else 'no\n')
     (args.directory / 'admin-directory').write_text(str(args.admin_directory) + '\n')
     (args.directory / 'management-secret').write_text(management_secret + '\n')
@@ -528,11 +553,11 @@ def main():
         'IP=10.77.0.10\n'
         'PublishPort=127.0.0.1:18086:8080\n'
         f'EnvironmentFile={args.directory}/maas.env\n'
-        + external_ca_mount + app, '1G')
+        + external_ca_mount + maas_key_mount + app, '1G')
     container('pricetag-metering', 'PriceTag metering and dashboards', application_dependency,
         f'Image={args.metering_image}\nPull=never\nNetworkAlias=pricetag-metering\n'
         f'EnvironmentFile={args.directory}/metering.env\nPublishPort=127.0.0.1:18087:8080\n'
-        + (f'AddHost={oidc_host}\n' if oidc_host is not None else '') +
+        + maas_ca_mount + (f'AddHost={oidc_host}\n' if oidc_host is not None else '') +
         f'Volume={args.directory}/catalog:/etc/gateway-catalog:ro\n' + external_ca_mount +
         (f'Volume={args.directory}/oidc-ca.pem:/etc/pricetag-oidc-ca.pem:ro\n' if oidc_ca is not None else '') + app, '2G',
         network='pricetag.network:ip=10.77.0.12')
@@ -554,7 +579,7 @@ def main():
         dependencies += ' pricetag-provider.service'
     container('pricetag-gateway', 'Praxis HTTPS gateway with MaaS identity and USD budgets',
         'pricetag-metering.service pricetag-maas.service',
-        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider) + app,
+        gateway_quadlet_body(args.praxis_image, provider_secrets, mount, args.mock_provider) + praxis_trust + app,
         '1G', network='pricetag.network:ip=10.77.0.11')
     for path in [args.directory, *args.directory.rglob('*')]:
         os.chown(path, 0, owner.pw_gid)

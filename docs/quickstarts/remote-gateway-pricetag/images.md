@@ -17,12 +17,6 @@ from source by the installer. The EnMaaS profile runs without Kubernetes;
 its embedded migrations run before the API serves requests. See the
 [runtime and release qualification](../../development/maas-api.md).
 
-For the full management demo, use source mode with the reviewed PriceTag commit:
-`--image-mode source --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`.
-The default published PriceTag image lacks some personal management routes.
-Newer source revisions need separate transport and UI qualification; a successful
-build alone does not establish compatibility.
-
 ## Open the installation session
 
 For a **fresh host**, run from the workstation installation shell:
