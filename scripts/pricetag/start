@@ -125,6 +125,15 @@ else
     install -m 0600 /dev/null "${DEPLOY_DIR}/postgres-bootstrap.done"
   fi
 fi
+# Serialize overlapping start runs: without a lock two runs can both read a
+# stopped MaaS service and each restart it, the second one terminating a
+# migration the first one just started. The lock is taken before the state
+# read below and held until this run exits, so a losing run stops without
+# touching the service. It needs its own file because install.py calls this
+# script while holding /run/pricetag-installer.lock.
+require_command flock
+exec 8>/run/pricetag-start.lock
+flock -n 8 || die 'another PriceTag start is running'
 # The Go EnMaaS profile applies its embedded migrations before serving.
 # A failed readiness check leaves the service running for diagnosis; never
 # kill a live index build automatically.
