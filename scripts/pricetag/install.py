@@ -722,14 +722,14 @@ def _install_host(args, helper, prepared, generated_bundle=None, bundle_phase=No
     if generated_bundle is not None:
         validate_deployed_maas_bundle(generated_bundle)
     stage(6, 'Start services and verify HTTPS')
+    if bundle_phase is not None:
+        # Any start attempt may mount the deployed bundle. Keep it on failure so
+        # ``scripts/pricetag/start`` can be retried without regenerating the
+        # MaaS certificate.
+        bundle_phase['started'] = True
     # start runs maas-ready.py, which makes a real HTTPS request through the
     # deployed MaaS CA, so the mounted certificate/key/CA are exercised.
     run([ROOT / 'scripts/pricetag/start'], label='Starting PostgreSQL, MaaS, PriceTag and Praxis')
-    if bundle_phase is not None:
-        # Services are now running and reference the deployed bundle. If the
-        # public HTTPS check fails, keep the bundle so ``scripts/pricetag/start``
-        # can be retried without regenerating the MaaS certificate.
-        bundle_phase['started'] = True
     run(['curl', '--noproxy', '*', '--fail', '--silent', '--show-error', '--cacert',
          DEPLOY / 'ca.pem', 'https://localhost:8443/login', '--output', '/dev/null'])
     print('\nInstallation complete\n' + '=' * 54)
