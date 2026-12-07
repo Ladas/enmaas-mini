@@ -29,6 +29,9 @@ def load(file, name):
     return module
 
 
+qualification=load('local-qualification.py','benchmark_qualification_guard')
+
+
 def qualify(lab, args, env):
     runtime=load('security-runtime.py','bounded_runtime')
     def run(file,*arguments):
@@ -81,14 +84,19 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--duration',type=int,choices=(65,600),default=65)
     parser.add_argument('--metering-image',default='localhost/pricetag-metering:upstream-2281e1a')
-    parser.add_argument('--maas-image',default='localhost/pricetag-maas:standalone')
+    parser.add_argument('--maas-image',default=qualification.installer.PUBLISHED_MAAS_IMAGE)
     args=parser.parse_args()
     instance=os.environ.get('ENMAAS_LAB_INSTANCE','')
     if not re.fullmatch(r'external-ci(?:-[a-f0-9]{8,12})?',instance):
         parser.error('Requires external-ci or external-ci-<8 to 12 hex characters>')
-    if (ROOT/'.state'/instance).exists():
-        parser.error('Requires fresh state; existing fixtures are never reset')
     lab=load('local.py','lab')
+    with qualification.reservation(lab.STATE):
+        run_fresh(lab,args,parser)
+
+
+def run_fresh(lab,args,parser):
+    if lab.STATE.exists():
+        parser.error('Requires fresh state; existing fixtures are never reset')
     existing=subprocess.run(['podman','pod','exists',lab.POD],
         stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=15)
     if existing.returncode!=1:

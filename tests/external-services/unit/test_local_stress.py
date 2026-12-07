@@ -79,6 +79,20 @@ class LocalStress(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(c.record_generator.call_args.args[1]['active_requests'],7000)
 
 class MemoryExperiment(unittest.TestCase):
+    def test_eight_gib_mock_limit_is_explicit_and_bounded(self):
+        with tempfile.TemporaryDirectory() as directory:
+            c=stress.Controller('fixture');c.output=Path(directory);c.provider_memory_mib=8192
+            record={'Config':{'Labels':{'io.enmaas.test-lab':stress.lab.INSTANCE},
+                              'CreateCommand':['podman','run','old-mock']}}
+            with patch.object(stress.fixture,'run',return_value=json.dumps([record]).encode()) as command:
+                c.replace_provider('new-mock')
+                args=command.call_args.args
+                self.assertEqual(args[args.index('--memory')+1],'8192m')
+            c.provider_memory_mib=16384
+            with patch.object(stress.fixture,'run') as command:
+                with self.assertRaises(ValueError):c.replace_provider('new-mock')
+                command.assert_not_called()
+
     def test_warm_stages_reuse_only_identical_config_and_limits(self):
         c=stress.Controller('fixture');c.keep_gateway_running=True;c.gateway_memory_mib=8192
         with patch.object(stress.base.LocalController,'restart') as parent,patch.object(stress.fixture,'run'):

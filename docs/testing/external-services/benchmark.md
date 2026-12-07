@@ -88,6 +88,13 @@ For a finer-grained capacity experiment, add `--profile gradual --keep-gateway-r
 
 The gateway rate policy remains at 1,000 requests/s, so expected policy rejection does not obscure the capacity experiment. `--keep-gateway-running` avoids restarting the gateway between stages only when its generated configuration and memory limit are unchanged. Recovery/restoration still restores the original configuration. Generator caps and resource safety checks remain enforced; missed admissions do not count as achieved gateway throughput.
 
+For a longer staircase, use `--profile two-hour --duration 600`. It offers
+10 → 25 → 50 → 100 → 150 → 200 → 250 → 500 → 1,000 requests/s, then
+recovery at 10 requests/s. Ten admission windows total 100 minutes; stream
+draining adds time, and safety stops can end the run early. Report completed
+phases separately from the planned duration. Generator capacity or memory
+exhaustion is a load-generator limit, not evidence of gateway capacity.
+
 The default `decade` profile retains the 10× offered-rate staircase. Use measured results, including missed admissions and exact accounting reconciliation, when comparing profiles.
 
 ### Read the capacity dashboard

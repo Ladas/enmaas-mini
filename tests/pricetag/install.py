@@ -286,7 +286,10 @@ class InstallTest(unittest.TestCase):
         self.assertEqual(args.maas_revision, installer.MAAS_COMMIT)
         self.assertEqual(source.metering_revision, installer.SOURCE_METERING_COMMIT)
         self.assertEqual(module('build-metering').REVISION, installer.SOURCE_METERING_COMMIT)
-        for flags in (['--image-mode', 'source', '--metering-branch', '../bad'],
+        for flags in (['--image-mode', 'source', '--metering-image',
+                       'quay.io/example/metering@sha256:' + 'b' * 64],
+                      ['--image-mode', 'published', '--metering-branch', 'feature'],
+                      ['--image-mode', 'source', '--metering-branch', '../bad'],
                       ['--image-mode', 'source', '--metering-branch', 'feature',
                        '--metering-revision', 'a' * 40],
                       # MaaS has no source-build mode anymore.

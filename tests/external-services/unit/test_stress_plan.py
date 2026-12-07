@@ -28,6 +28,16 @@ class StressPlan(unittest.TestCase):
         self.assertEqual(rows[-1]['name'],'stress_recovery')
         self.assertEqual({r['rate_limit_rps'] for r in rows},{1000})
 
+    def test_two_hour_profile_uses_ten_sustained_steps_with_bounded_drain(self):
+        rows=plan(profile='two-hour',concurrency=40000)
+        self.assertEqual([r['offered_rps'] for r in rows],[10,25,50,100,150,200,250,500,1000,10])
+        self.assertEqual(sum(r['duration'] for r in rows),6000)
+        self.assertEqual(sum(r['duration']+r['maximum_response_seconds'] for r in rows),7200)
+        self.assertEqual(rows[-1]['name'],'stress_recovery')
+        self.assertEqual({r['users'] for r in rows},{2500})
+        self.assertEqual({r['concurrency'] for r in rows},{40000})
+        self.assertTrue(all(r['rate_limit_rps']>r['offered_rps'] for r in rows))
+
     def test_higher_profile_is_bounded_and_can_isolate_500_rps(self):
         rows=plan(profile='higher',concurrency=40000)
         self.assertEqual([r['offered_rps'] for r in rows],[500,750,1000,10])

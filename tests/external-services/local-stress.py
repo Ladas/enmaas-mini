@@ -76,7 +76,7 @@ class Controller(base.LocalController):
         return self.bridge.call({'route':route,'body':body,'method':method})
 
     def replace_provider(self,image):
-        if self.provider_memory_mib not in (512,1024,2048,4096):raise ValueError('Invalid mock memory limit')
+        if self.provider_memory_mib not in (512,1024,2048,4096,8192):raise ValueError('Invalid mock memory limit')
         record=json.loads(fixture.run('inspect',lab.POD+'-provider'))[0]
         if record['Config'].get('Labels',{}).get('io.enmaas.test-lab')!=lab.INSTANCE:
             raise ValueError('Unowned provider')
@@ -220,7 +220,7 @@ def main():
     parser.add_argument('--provider-image',required=True)
     parser.add_argument('--duration',type=int,default=600)
     parser.add_argument('--database-profile',action='store_true',help='Collect anonymized statement costs per phase; requires preloaded pg_stat_statements')
-    parser.add_argument('--profile',choices=('decade','gradual','extended','full','higher'),default='decade',help='Gradual: 10/50/100/150; extended: 100/150/200/250; full: 10/50/100/150/200/250; higher: 500/750/1000 requests/s, then recovery')
+    parser.add_argument('--profile',choices=('decade','gradual','extended','full','higher','two-hour'),default='decade',help='Gradual: 10/50/100/150; extended: 100/150/200/250; full: 10/50/100/150/200/250; higher: 500/750/1000; two-hour: 10/25/50/100/150/200/250/500/1000 requests/s, then recovery')
     parser.add_argument('--keep-gateway-running',action='store_true',help='Reuse a running gateway between stages with identical policy and limits')
     parser.add_argument('--concurrency',type=int,default=5000)
     parser.add_argument('--generator-image',help='Image built by build-stress-generator.py; enables isolated Podman workers')
@@ -230,7 +230,7 @@ def main():
     parser.add_argument('--max-rate',type=int,choices=(10,50,100,150,200,250,500,750,1000,10000),default=10000)
     parser.add_argument('--min-free-disk-percent',type=int,default=30)
     parser.add_argument('--gateway-memory-mib',type=int,choices=(512,1024,2048,4096,8192,16384,32768),default=512,help='Local experiment only; restores the previous container limit afterward')
-    parser.add_argument('--provider-memory-mib',type=int,choices=(512,1024,2048,4096),default=512,help='Isolated mock backend limit; restores its original launch afterward')
+    parser.add_argument('--provider-memory-mib',type=int,choices=(512,1024,2048,4096,8192),default=512,help='Isolated mock backend limit; restores its original launch afterward')
     args=parser.parse_args();os.umask(0o077)
     rows=select_phases(plan(duration=args.duration,concurrency=args.concurrency,profile=args.profile),
                        minimum=args.min_rate,maximum=args.max_rate)

@@ -13,14 +13,28 @@ spec=importlib.util.spec_from_file_location('ci_runtime',(Path(__file__).resolve
 ci=importlib.util.module_from_spec(spec);spec.loader.exec_module(ci)
 
 class FreshFixture(unittest.TestCase):
+    def test_default_maas_image_matches_installer_and_reserves_fixture(self):
+        import contextlib
+        lab=SimpleNamespace(POD='enmaas-external-ci',STATE=Path('/private/tmp/ci-fixture'))
+        with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=False),patch.object(ci,'load',return_value=lab),patch.object(ci.subprocess,'run',return_value=SimpleNamespace(returncode=1)),patch.object(ci,'qualify') as qualify,patch.object(ci.qualification,'reservation',return_value=contextlib.nullcontext()) as reserve:
+            ci.main()
+            self.assertEqual(qualify.call_args.args[1].maas_image,ci.qualification.installer.PUBLISHED_MAAS_IMAGE)
+            reserve.assert_called_once_with(lab.STATE)
+
+    def test_busy_fixture_does_not_probe_mutate_or_cleanup(self):
+        lab=SimpleNamespace(POD='enmaas-external-ci',STATE=Path('/private/tmp/ci-fixture'))
+        with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci,'load',return_value=lab),patch.object(ci.subprocess,'run') as command,patch.object(ci,'qualify') as qualify,patch.object(ci.qualification,'reservation',side_effect=ValueError('Another qualification owns this instance')):
+            with self.assertRaisesRegex(ValueError,'Another qualification'):ci.main()
+            command.assert_not_called();qualify.assert_not_called()
+
     def test_existing_pod_or_failed_probe_does_not_trigger_cleanup(self):
         for code in (0,2,125):
-            with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=False),patch.object(ci,'load',return_value=SimpleNamespace(POD='enmaas-external-ci')),patch.object(ci.subprocess,'run',return_value=SimpleNamespace(returncode=code)),patch.object(ci,'qualify') as qualify,contextlib.redirect_stderr(io.StringIO()):
+            with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=False),patch.object(ci,'load',return_value=SimpleNamespace(POD='enmaas-external-ci',STATE=Path('/private/tmp/ci-fixture'))),patch.object(ci.subprocess,'run',return_value=SimpleNamespace(returncode=code)),patch.object(ci,'qualify') as qualify,contextlib.redirect_stderr(io.StringIO()):
                 with self.assertRaises(SystemExit):ci.main()
                 qualify.assert_not_called()
 
     def test_existing_volume_is_not_treated_as_fresh_state(self):
-        lab=SimpleNamespace(POD='enmaas-external-ci')
+        lab=SimpleNamespace(POD='enmaas-external-ci',STATE=Path('/private/tmp/ci-fixture'))
         with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=False),patch.object(ci,'load',return_value=lab),patch.object(ci.subprocess,'run',side_effect=[SimpleNamespace(returncode=1),SimpleNamespace(returncode=0)]) as command,patch.object(ci,'qualify') as qualify,contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):ci.main()
             qualify.assert_not_called()
@@ -73,7 +87,7 @@ class FreshFixture(unittest.TestCase):
             command.assert_not_called()
 
     def test_existing_ci_fixture_is_not_reset(self):
-        with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=True),patch.object(ci.subprocess,'run') as command,contextlib.redirect_stderr(io.StringIO()):
+        with patch.dict(ci.os.environ,{'ENMAAS_LAB_INSTANCE':'external-ci'}),patch('sys.argv',['ci-runtime.py']),patch.object(ci.Path,'exists',return_value=True),patch.object(ci.subprocess,'run') as command,patch.object(ci,'load',return_value=SimpleNamespace(STATE=Path('/private/tmp/ci-fixture'))),contextlib.redirect_stderr(io.StringIO()):
             with self.assertRaises(SystemExit):ci.main()
             command.assert_not_called()
 

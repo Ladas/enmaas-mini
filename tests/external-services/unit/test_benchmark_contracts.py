@@ -19,6 +19,18 @@ result=load('benchmark_result','monitoring-result.py')
 phase=load('benchmark_phase','phase-metrics.py')
 
 class BenchmarkContracts(unittest.TestCase):
+    def test_every_staircase_phase_can_publish_dashboard_annotations(self):
+        from stress_plan import plan
+        for profile in ('decade','gradual','extended','full','higher','two-hour'):
+            for row in plan(profile=profile,concurrency=40000):
+                with self.subTest(profile=profile,phase=row['name']):
+                    metrics=phase.payload(row,now=1)['resourceMetrics'][0]['scopeMetrics'][0]['metrics']
+                    active=[p for p in metrics[0]['gauge']['dataPoints'] if p['asDouble']==1]
+                    self.assertEqual(len(active),1)
+                    self.assertEqual(active[0]['attributes'][0]['value']['stringValue'],row['name'])
+        with self.assertRaisesRegex(ValueError,'Unknown dashboard phase'):
+            phase.payload({'name':'unbounded-user-input'},now=1)
+
     def test_capacity_renderer_uses_operational_queries_with_split_modules(self):
         reply={'status':'success','data':{'result':[{
             'metric':{'host':'fixture','component':'gateway'},'values':[[1,'2'],[2,'4']]}]}}

@@ -6,11 +6,14 @@ def plan(*, duration=600, concurrency=5000, profile="decade"):
         raise ValueError('Duration must be 1–3600 seconds')
     if type(concurrency) is not int or not 1 <= concurrency <= 40000:
         raise ValueError('Concurrency must be 1–40000')
-    if profile not in ('decade','gradual','extended','full','higher'):raise ValueError('Unknown staircase profile')
+    if profile not in ('decade','gradual','extended','full','higher','two-hour'):raise ValueError('Unknown staircase profile')
     rates=((10,25),(100,250),(1000,2500),(10000,2500),(10,25)) if profile=='decade' else tuple((rate,2500) for rate in (10,50,100,150,10))
     if profile=='extended':rates=tuple((rate,2500) for rate in (100,150,200,250,10))
     if profile=='full':rates=tuple((rate,2500) for rate in (10,50,100,150,200,250,10))
     if profile=='higher':rates=tuple((rate,2500) for rate in (500,750,1000,10))
+    # Ten 10-minute admission windows plus up to two minutes of normal stream
+    # drain per window: about two hours, excluding setup and safety stops.
+    if profile=='two-hour':rates=tuple((rate,2500) for rate in (10,25,50,100,150,200,250,500,1000,10))
     rows=[]
     for rate, users in rates:
         rows.append({'name':'stress_recovery' if len(rows)==len(rates)-1 else 'stress_'+str(rate),
