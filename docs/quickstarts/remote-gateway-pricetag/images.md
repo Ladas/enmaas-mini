@@ -1,6 +1,6 @@
 # Application images
 
-The installer defaults to the previous qualified, digest-pinned release.
+The installer consumes digest-pinned images and checks their runtime contracts.
 Use source mode for the latest metering candidate before publication. Praxis,
 MaaS and PostgreSQL remain pinned published images in either mode; only the
 PriceTag metering image has a source-build mode.
@@ -8,11 +8,20 @@ PriceTag metering image has a source-build mode.
 | Mode | MaaS and PriceTag |
 | --- | --- |
 | `--image-mode published` (default) | Pull the pinned MaaS and PriceTag demo images. No application source checkout. |
-| `--image-mode source` | Build PriceTag from a branch or commit on RHEL to test a new version; MaaS is still the published `enmaas-api` image. |
+| `--image-mode source` | Build PriceTag from a branch or commit on RHEL to test a new version; MaaS is still the published Go `maas-api` image. |
 
 The installer checks image source labels and CPU architecture. MaaS is the
-published `quay.io/redhat-et/enmaas-api` image (built from the private
-`redhat-et/enmaas-api` source); it is never built from source here.
+published `quay.io/redhat-et/enmaas-api` image from the public
+[maas-api repository](https://github.com/redhat-et/maas-api). It is never built
+from source by the installer. The EnMaaS profile runs without Kubernetes;
+its embedded migrations run before the API serves requests. See the
+[runtime and release qualification](../../development/maas-api.md).
+
+For the full management demo, use source mode with the reviewed PriceTag commit:
+`--image-mode source --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`.
+The default published PriceTag image lacks some personal management routes.
+Newer source revisions need separate transport and UI qualification; a successful
+build alone does not establish compatibility.
 
 ## Open the installation session
 
