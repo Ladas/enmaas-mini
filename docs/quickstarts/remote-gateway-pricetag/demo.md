@@ -71,7 +71,7 @@ As superadmin, open **Administration → User keys**:
 4. To leave the personal view, choose **Logout**, confirm **Continue**, then sign
    in again with your administrator key. The published personal account page
    has no impersonation banner or **Return to administrator view** control.
-   In the team-view banner, **Return to administrator view** still restores the
+   In the team-view banner, **Back to myself** restores the
    administrator view after confirmation.
 
 Impersonation is read-only: it does not grant the target your administrator
