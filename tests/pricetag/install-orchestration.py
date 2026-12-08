@@ -229,7 +229,7 @@ class SourceCache(unittest.TestCase):
             installer.checkout('https://example.org/project.git', directory, 'a'*40)
             self.assertEqual([call.args[0] for call in run.call_args_list], [
                 ['git', 'clone', 'https://example.org/project.git', directory],
-                ['git', '-C', directory, 'fetch', 'origin', 'a'*40],
+                ['git', '-C', directory, 'fetch', 'https://example.org/project.git', 'a'*40],
                 ['git', '-C', directory, 'checkout', '--detach', 'FETCH_HEAD'],
             ])
 
@@ -381,9 +381,14 @@ class HostHelpers(unittest.TestCase):
 class ImageImport(unittest.TestCase):
     def test_source_resolution_and_published_architecture_fail_closed(self):
         with tempfile.TemporaryDirectory() as tmp, patch.object(installer, 'CACHE', Path(tmp)), patch.object(installer, 'checkout'), contextlib.redirect_stdout(io.StringIO()):
-            args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan', '--image-mode', 'source'])
-            with patch.object(installer, 'run', return_value='not-a-commit'):
-                with self.assertRaisesRegex(ValueError, 'full commit'):
+            args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan',
+                                         '--image-mode', 'source'])
+
+            def response(command, capture=False, **kwargs):
+                return 'c' * 40 if command[-2:] == ['rev-parse', 'HEAD'] else 'd' * 40
+
+            with patch.object(installer, 'run', side_effect=response):
+                with self.assertRaisesRegex(ValueError, 'does not match'):
                     installer.acquire_images(args, 'amd64')
             args = installer.parse_args(['--hostname', 'gateway.example', '--mode', 'mock', '--plan', '--image-mode', 'published'])
             def response(command, capture=False, **kwargs):
@@ -516,7 +521,8 @@ class InstallerLock(unittest.TestCase):
                 self.assertTrue(flags & installer.os.O_NOFOLLOW)
                 self.assertEqual(mode, 0o600)
                 return real_open(lock_path, flags, mode)
-            args = SimpleNamespace(plan=False, mode='mock')
+            args = SimpleNamespace(plan=False, mode='mock', metering_revision=None,
+                                   maas_tls_bundle=None)
             with patch.object(installer, 'parse_args', return_value=args), patch.object(installer, 'preflight'), patch.object(installer.os, 'umask'), patch.object(installer.os, 'open', side_effect=open_lock), patch.object(installer, 'install') as install:
                 with lock_path.open('w') as held:
                     installer.fcntl.flock(held, installer.fcntl.LOCK_EX | installer.fcntl.LOCK_NB)

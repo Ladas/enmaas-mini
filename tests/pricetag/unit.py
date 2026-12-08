@@ -6,6 +6,7 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import sys
 import tempfile
@@ -20,6 +21,7 @@ client = importlib.util.module_from_spec(spec)
 loader.exec_module(client)
 sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
 import prepare
+import maas_transport
 network_loader = importlib.machinery.SourceFileLoader(
     'pricetag_private_network', str(ROOT / 'scripts/pricetag/private-network.py'))
 network_spec = importlib.util.spec_from_loader(network_loader.name, network_loader)
@@ -39,6 +41,10 @@ external_database_spec = importlib.util.spec_from_loader(
     external_database_loader.name, external_database_loader)
 external_database = importlib.util.module_from_spec(external_database_spec)
 external_database_loader.exec_module(external_database)
+demo_loader = importlib.machinery.SourceFileLoader('pricetag_install_demo', str(ROOT / 'scripts/pricetag/install-demo'))
+demo_spec = importlib.util.spec_from_loader(demo_loader.name, demo_loader)
+install_demo = importlib.util.module_from_spec(demo_spec)
+demo_loader.exec_module(install_demo)
 
 
 class PreparationTest(unittest.TestCase):
@@ -47,6 +53,9 @@ class PreparationTest(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         self.database_ca = Path(temporary.name)/'ca.pem'
         self.database_ca.write_text('certificate fixture\n')
+        deployment = patch.object(external_database, 'DEPLOY', Path(temporary.name) / 'deployment')
+        deployment.start()
+        self.addCleanup(deployment.stop)
 
     def test_routing_requests_are_paced_without_retries(self):
         spec = importlib.util.spec_from_file_location('paced_routing', ROOT / 'tests/pricetag/rhel-routing.py')
@@ -221,6 +230,43 @@ class PreparationTest(unittest.TestCase):
         command[4] = 'https://invalid.example/path'
         result = subprocess.run(command, capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
+
+    def test_demo_installer_requires_maas_tls_before_host_access(self):
+        command = [sys.executable, str(ROOT / 'scripts/pricetag/install-demo'),
+                   '--hostname', 'gateway.example']
+        for component in ('praxis', 'maas', 'metering'):
+            command += ['--' + component + '-image', 'sha256:' + 'a' * 64]
+        result = subprocess.run(command, capture_output=True, text=True)
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertIn('--maas-tls-bundle is required', result.stderr)
+
+    def test_demo_installer_passes_validated_maas_bundle_to_preparation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bundle = Path(temporary) / 'maas-tls'
+            argv = ['install-demo', '--hostname', 'gateway.example', '--maas-tls-bundle', str(bundle)]
+            for component in ('praxis', 'maas', 'metering'):
+                argv += ['--' + component + '-image', 'sha256:' + 'a' * 64]
+            commands = []
+            def host_command(command, **kwargs):
+                commands.append(list(map(str, command)))
+                return SimpleNamespace(returncode=1 if 'exists' in command else 0)
+            def demo_path(value):
+                if str(value) == '/etc/containers/systemd/users':
+                    return Path(temporary) / 'units'
+                return Path(value)
+            with patch.object(sys, 'argv', argv), patch.object(install_demo, 'preflight'), \
+                    patch.object(install_demo, 'validate_private_bundle'), \
+                    patch.object(install_demo, 'validate_maas_bundle'), \
+                    patch.object(install_demo, 'Path', side_effect=demo_path), \
+                    patch.object(install_demo, 'INPUTS', Path(temporary) / 'inputs'), \
+                    patch.object(install_demo, 'service_prefix', return_value=['service-user']), \
+                    patch.object(install_demo, 'import_image', return_value='sha256:' + 'a' * 64), \
+                    patch('pwd.getpwnam', return_value=SimpleNamespace(pw_uid=995)), \
+                    patch.object(subprocess, 'run', side_effect=host_command), \
+                    patch.object(os, 'umask'), contextlib.redirect_stdout(io.StringIO()):
+                install_demo.main()
+            preparation = next(c for c in commands if str(ROOT / 'scripts/pricetag/prepare.py') in c)
+            self.assertEqual(preparation[preparation.index('--maas-tls-bundle') + 1], str(bundle))
 
 
     def test_managed_mock_supports_authenticated_ui_routes(self):
@@ -614,6 +660,13 @@ class PerformanceTest(unittest.TestCase):
 
 
 class MaaSKeyTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        deployment = patch.object(maas_transport, 'DEPLOY', Path(temporary.name) / 'deployment')
+        deployment.start()
+        self.addCleanup(deployment.stop)
+
     def test_create_uses_subject_headers_and_writes_one_time_key_privately(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'alice.key'

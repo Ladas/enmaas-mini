@@ -73,12 +73,15 @@ Add both URL files to the normal installer command:
 ```console
 sudo scripts/pricetag/install \
   --hostname gateway.example.com \
+  --maas-tls-bundle /root/maas-tls \
   --maas-database-url-file /root/pricetag-external-db/maas.url \
   --metering-database-url-file /root/pricetag-external-db/metering.url \
   --external-database-ca-file /root/pricetag-external-db/ca.crt
 ```
 
 The flags can be used with real or mock providers and either image mode. The
+separate [private MaaS TLS bundle](manual.md#private-maas-https) must be
+provisioned first; the database CA does not replace the MaaS service CA. The
 installer validates URL structure, TLS mode, database names, and that both URLs
 use the same server address and port. It does not print the URLs or passwords.
 The prepared deployment stores private environment files and the original

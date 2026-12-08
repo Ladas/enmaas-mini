@@ -37,23 +37,6 @@ not establish native ARM support.
 RHEL installation, Quadlets, SELinux and reboot behavior remain separate from
 container/CI qualification. See the [benchmark deployment checks](../testing/pricetag-management-demo.md).
 
-### PriceTag compatibility
-
-This migration keeps the source-built PriceTag candidate at
-[`e4ba826d`](https://github.com/redhat-et/pricetag-metering/commit/e4ba826d5b1469d7f1167428792e498ffb4d92c7).
-The newer `20fa704` revision requires HTTPS for non-loopback MaaS validation
-and changes the personal account UI. It needs a coordinated transport and
-browser-test update; changing the source pin alone breaks this deployment.
-Do not enable PriceTag's development-only HTTP override on production hosts.
-
-The default published PriceTag image is a separate release profile and lacks
-some personal management routes exercised by the source-built demo. Passing
-the MaaS contract does not qualify those missing PriceTag routes. Use the
-explicit `--image-mode source --metering-revision
-e4ba826d5b1469d7f1167428792e498ffb4d92c7` options for the full management demo
-until a compatible published PriceTag release is qualified. Source mode without
-an explicit revision follows a moving branch and is not the same qualification.
-
 ## Runtime contract
 
 | Setting | Purpose |

@@ -247,12 +247,16 @@ For automation, provision one-line credentials in root-owned regular files,
 mode `0400` or `0600`, inside a root-owned `0700` directory. Pass paths, never
 values. The helper imports keys into Podman through stdin.
 
+Provision the [private MaaS TLS bundle](manual.md#private-maas-https) before
+installation; the example below uses `/root/maas-tls`.
+
 ```console
 sudo scripts/pricetag/install --hostname GATEWAY_IP_OR_DNS \
   --provider openai --provider external --external-api both \
   --openai-key-file /root/provider-keys/openai.key \
   --external-key-file /root/provider-keys/external.key \
   --external-messages-url MESSAGES_HOST --external-openai-url OPENAI_COMPATIBLE_HOST \
+  --maas-tls-bundle /root/maas-tls \
   --no-sample-users --monthly-usd 5 --yes
 ```
 

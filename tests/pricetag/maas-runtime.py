@@ -37,6 +37,13 @@ def response(body, status=200):
 
 
 class Readiness(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        deployment = patch.object(maas_transport, 'DEPLOY', Path(temporary.name) / 'deployment')
+        deployment.start()
+        self.addCleanup(deployment.stop)
+
     def test_owner_scoped_read_only_probe(self):
         client = Mock()
         client.open.side_effect = [response({'status': 'healthy'}), response({'dryRun': True, 'revokedCount': 0})]

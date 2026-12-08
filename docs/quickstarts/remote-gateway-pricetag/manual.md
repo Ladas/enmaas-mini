@@ -26,7 +26,7 @@ Pull the same digest-pinned images as the installer:
 ```console
 PRAXIS_REF=quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc
 MAAS_REF=quay.io/redhat-et/enmaas-api@sha256:cadfb155250de3db167888f82eb532122aa7b4e0ad55f9c22a849b61eb295878
-METERING_REF=quay.io/redhat-et/secure-single-server-pricetag-metering@sha256:dabb2f35f54c30c2c387b3bf298b66f3b84a4110ddf3a78a204c7d59c5de2f1a
+METERING_REF=quay.io/redhat-et/pricetag-metering@sha256:2b158902213be0350049643d228fe7ca22ad54a9fe85b4aa306b48f642d0dce0
 (
   for image in "$PRAXIS_REF" "$MAAS_REF" "$METERING_REF"; do
     sudo podman pull "$image" || exit 1
@@ -65,8 +65,23 @@ MAAS_IMAGE="sha256:${MAAS_IMAGE#sha256:}"
 METERING_IMAGE="sha256:${METERING_IMAGE#sha256:}"
 ```
 
-Stop on any import failure. [Image options](images.md) explains source builds for
-another branch or commit; they are optional, not required for this deployment.
+Stop on any import failure. [Image options](images.md) explains the reviewed
+source build; it is optional, not required for this deployment.
+
+The pinned PriceTag revision refuses unverified private HTTP MaaS validation, so
+a dedicated MaaS server bundle is a **prerequisite** of this deployment. Generate
+one now, or supply your own as described in
+[Private MaaS HTTPS](#private-maas-https):
+
+```console
+sudo ./scripts/remote-gateway/credentials lab-tls --directory /root/maas-tls \
+  --hostname pricetag-maas --alt-hostname localhost --alt-hostname 127.0.0.1
+sudo mv /root/maas-tls/server-key.pem /root/maas-tls/server.key
+sudo chmod 0600 /root/maas-tls/server.key
+```
+
+Keep the CA signing key outside the deployment; only the public `ca.pem` is
+mounted into PriceTag and Praxis.
 
 ## 2. Configure providers
 
@@ -112,6 +127,7 @@ GATEWAY_HOST='gateway.example.invalid'
 sudo python3 scripts/pricetag/prepare.py \
   --hostname "$GATEWAY_HOST" --praxis-image "$PRAXIS_IMAGE" \
   --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE" \
+  --maas-tls-bundle /root/maas-tls \
   --providers /root/pricetag-provider-inputs/providers.json \
   --models /root/pricetag-provider-inputs/models.json \
   --provider-unit /root/pricetag-provider-inputs/provider-secrets.container \
@@ -161,14 +177,20 @@ service-to-service authentication is separate hardening work.
 
 ## Private MaaS HTTPS
 
-For a fresh deployment with the published Go MaaS image and a PriceTag build
-that supports `MAAS_API_CA_FILE`, add `--maas-tls-bundle /root/maas-tls` to
-the [installer](README.md) or to the `prepare.py` command above. For example,
-use `--image-mode source --metering-revision
-20fa70499a0b02e49d0d54abae99854c77760e7c` with the installer to select the
-post-hardening PriceTag revision. If selecting a published PriceTag instead,
-supply its immutable digest and source revision through the existing image
-options. The released legacy PriceTag default lacks the CA setting.
+Verified HTTPS between PriceTag, Praxis and the private MaaS listener is
+**required**, not optional. The pinned PriceTag revision includes the auth/TLS
+hardening from
+[pricetag-metering PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)
+and refuses unverified private HTTP MaaS validation, so `--maas-tls-bundle
+/root/maas-tls` must be passed to the [installer](README.md) or to the
+`prepare.py` command above. Without it the deployment fails to start and
+`prepare.py` would emit a plaintext `MAAS_VALIDATE_URL`.
+
+The pinned revision is
+`20fa70499a0b02e49d0d54abae99854c77760e7c`, which supports `MAAS_API_CA_FILE`.
+Source mode defaults to this revision; select it with `--image-mode source` and
+add `--maas-tls-bundle`. The installer refuses `--maas-tls-bundle` for any
+revision not verified to support the `MAAS_API_CA_FILE` contract.
 
 Supply a dedicated MaaS server bundle in a protected, root-owned directory.
 

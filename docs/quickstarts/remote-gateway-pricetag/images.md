@@ -1,14 +1,14 @@
 # Application images
 
 The installer consumes digest-pinned images and checks their runtime contracts.
-Use source mode for the latest metering candidate before publication. Praxis,
-MaaS and PostgreSQL remain pinned published images in either mode; only the
-PriceTag metering image has a source-build mode.
+Use source mode to rebuild the reviewed metering revision or to test another
+commit. Praxis, MaaS and PostgreSQL remain pinned published images in either
+mode; only the PriceTag metering image has a source-build mode.
 
 | Mode | MaaS and PriceTag |
 | --- | --- |
 | `--image-mode published` (default) | Pull the pinned MaaS and PriceTag demo images. No application source checkout. |
-| `--image-mode source` | Build PriceTag from a branch or commit on RHEL to test a new version; MaaS is still the published Go `maas-api` image. |
+| `--image-mode source` | Build the reviewed PriceTag source (`20fa704`) on RHEL; MaaS is still the published Go `maas-api` image. Source mode is pinned to the reviewed tree. |
 
 The installer checks image source labels and CPU architecture. MaaS is the
 published `quay.io/redhat-et/enmaas-api` image from the public
@@ -16,12 +16,6 @@ published `quay.io/redhat-et/enmaas-api` image from the public
 from source by the installer. The EnMaaS profile runs without Kubernetes;
 its embedded migrations run before the API serves requests. See the
 [runtime and release qualification](../../development/maas-api.md).
-
-For the full management demo, use source mode with the reviewed PriceTag commit:
-`--image-mode source --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`.
-The default published PriceTag image lacks some personal management routes.
-Newer source revisions need separate transport and UI qualification; a successful
-build alone does not establish compatibility.
 
 ## Open the installation session
 
@@ -42,7 +36,7 @@ Publication repositories:
 ```text
 quay.io/redhat-et/praxis-ai
 quay.io/redhat-et/enmaas-api
-quay.io/redhat-et/secure-single-server-pricetag-metering
+quay.io/redhat-et/pricetag-metering
 ```
 
 The published images target `linux/amd64`. They are pinned in
@@ -58,9 +52,11 @@ read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
 read -r -p 'MaaS repository@sha256:digest: ' MAAS_IMAGE
 read -r -p 'PriceTag repository@sha256:digest: ' METERING_IMAGE
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
-  --image-mode published --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE"
+  --image-mode published --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE" \
+  --maas-tls-bundle /root/maas-tls
 ```
 
+Provision the [private MaaS bundle](manual.md#private-maas-https) first.
 Provider selection and hidden credential prompts follow. For unattended
 configuration, combine these options with the [private credential-file
 options](providers.md). Never put provider keys in command-line arguments.
@@ -68,44 +64,39 @@ options](providers.md). Never put provider keys in command-line arguments.
 </details>
 
 <details markdown="1">
-<summary>Build from the latest metering branch</summary>
+<summary>Build the reviewed metering source</summary>
 
-Source mode defaults to the
-[PriceTag standalone-management branch](https://github.com/redhat-et/pricetag-metering/tree/standalone-management).
+Source mode defaults to the reviewed
+`20fa70499a0b02e49d0d54abae99854c77760e7c` commit, the same revision as the
+published image. It includes the standalone administration and
+**My usage → API keys** (`/account?tab=keys`) candidate. The commit is recorded
+in the image label and checked on import.
 
-The candidate reuses upstream **My usage** and **API keys** at `/account`, with
-the standalone administration and authorization changes. The previous published
-image has **My keys** at `/management`. The branch resolves to a full commit
-before building, recorded in the image label and checked on import.
-
-For the exact reviewed candidate, use
-`--metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7`
-with source mode. Branch mode may include later commits.
+This revision supports `MAAS_API_CA_FILE` and rejects unverified private HTTP
+MaaS validation, so source builds require `--maas-tls-bundle`. For a disposable
+test host, create a private bundle with
+`scripts/remote-gateway/credentials lab-tls` as shown in the quickstart. See
+[private MaaS HTTPS](manual.md#private-maas-https).
 
 ```console
 cd ~/secure-single-server
 read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
-sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" --image-mode source
+sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
+  --image-mode source --maas-tls-bundle /root/maas-tls
 ```
 
 </details>
 
 <details markdown="1">
-<summary>Build another metering branch or commit</summary>
+<summary>Source build pin</summary>
 
-For branches, add `--metering-branch BRANCH` to source mode. For pinned commits,
-use the block below. Source: [PriceTag metering](https://github.com/redhat-et/pricetag-metering).
-
-```console
-cd ~/secure-single-server
-read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
-read -r -p 'PriceTag source commit: ' METERING_REVISION
-sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
-  --image-mode source --metering-revision "$METERING_REVISION"
-```
-
-Use a branch **or** a full SHA, never both. Branches resolve to a printed commit
-before building. PriceTag schema/API changes need compatibility testing.
+Source mode builds only the reviewed `20fa704` commit and its trusted tree.
+To qualify another commit, add its full SHA and tree to
+`TRUSTED_METERING_TREES` in `scripts/pricetag/install.py` after review, then
+pin it with `--metering-revision`. The installer refuses `--maas-tls-bundle`
+for any revision not verified to support the `MAAS_API_CA_FILE` contract.
+Source: [PriceTag metering](https://github.com/redhat-et/pricetag-metering).
+PriceTag schema/API changes need compatibility testing.
 
 </details>
 

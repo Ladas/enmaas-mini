@@ -18,9 +18,10 @@ inbound SSH/8443 from your IP; Git, Python 3 and OpenCode on your workstation.
 The tested VM has 8 vCPUs, 32 GiB RAM and 150 GiB disk. No GPU is needed.
 
 > The default published images include the administration, user-key, quota and
-> pricing controls described below. To test a newer metering source, choose
-> **Build from the latest metering branch** or add `--image-mode source`;
-> see [image options](images.md). The optional provider editor is not included.
+> pricing controls described below. To rebuild the reviewed metering source,
+> choose **Build the reviewed PriceTag source** or add `--image-mode source`;
+> see [image options](images.md). Branch selection is limited to a verified
+> head; pin a verified revision for anything else.
 
 ## 1. Set the connection
 
@@ -66,14 +67,23 @@ In the same workstation shell:
 
 ```console
 ssh -t "${SSH_OPTS[@]}" "$RHEL_HOST" \
-  "cd ~/secure-single-server && sudo scripts/pricetag/install --hostname '$GATEWAY_HOST'"
+  'cd ~/secure-single-server && sudo scripts/remote-gateway/credentials lab-tls \
+     --directory /root/maas-tls --hostname pricetag-maas \
+     --alt-hostname localhost --alt-hostname 127.0.0.1 && \
+   sudo mv /root/maas-tls/server-key.pem /root/maas-tls/server.key'
+ssh -t "${SSH_OPTS[@]}" "$RHEL_HOST" \
+  "cd ~/secure-single-server && sudo scripts/pricetag/install --hostname '$GATEWAY_HOST' --maas-tls-bundle /root/maas-tls"
 ```
 
+For a disposable test VM, this creates a private MaaS bundle with the repository
+helper. For a shared or production PKI, supply a pre-issued bundle with
+`--maas-tls-bundle /path` instead. The generated bundle stays under `/root` and
+is copied into the protected deployment directory during installation.
+
 Choose providers, enter their keys at hidden prompts, then confirm with `install`.
-For the upstream account/UI candidate described below, choose **Build latest demo
-branches**. **Use tested published images** still installs the previous release,
-whose personal-key page is **My keys** (`/management`). The candidate uses
-**My usage → API keys** (`/account?tab=keys`); see [image options](images.md).
+The published images include the upstream account/UI candidate: **My usage →
+API keys** (`/account?tab=keys`). **Build the reviewed PriceTag source** rebuilds
+the same `20fa704` revision for validation; see [image options](images.md).
 
 - **Providers:** OpenAI, an external OpenAI-compatible/Messages service, or both.
 - **Users:** admin is required; Alice/Bob are optional. Choose **Admin only** to
@@ -88,13 +98,17 @@ whose personal-key page is **My keys** (`/management`). The candidate uses
 | `--no-sample-users` | Create admin only; onboard users in Administration → Users. |
 | `--monthly-usd 10` | Set the default per-user monthly allowance. |
 | `--non-interactive --yes` | Disable prompts, including when SSH allocates a terminal; see [headless installation](headless.md). |
-| `--image-mode source` | Build the PriceTag metering image from source (MaaS stays published); see [image options](images.md). |
-| `--mode mock` | Use synthetic providers for [benchmarks](../../testing/pricetag-perf.md). |
+| `--image-mode source` | Build the reviewed PriceTag source `20fa704` (MaaS stays published); source mode is pinned to the reviewed tree; see [image options](images.md). |
+| `--mode mock` | Use synthetic providers for [benchmarks](../../testing/pricetag-perf.md). Creates a temporary local MaaS TLS bundle under `/run` after confirmation when none is supplied. |
 | `--maas-database-url-file PATH` | Use an existing external MaaS database; see [external PostgreSQL](external-database.md). |
 | `--metering-database-url-file PATH` | Use an existing external metering database; both database flags are required together. |
 | `--oidc-config PATH` | Private OIDC configuration; requires a compatible PriceTag source revision. |
 | `--tls-bundle PATH` | Validated server certificate, private key and CA bundle for the public Praxis listener. |
-| `--maas-tls-bundle PATH` | Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. Requires a PriceTag build that supports `MAAS_API_CA_FILE`. |
+| `--maas-tls-bundle PATH` | **Required** for the reviewed/pinned PriceTag revision. Enable [private MaaS HTTPS](manual.md#private-maas-https) with a separate server certificate and CA. The revision must be on the installer's verified list. |
+
+Source mode builds the reviewed `20fa704` commit, which supports
+`MAAS_API_CA_FILE`, and verifies its trusted tree. The installer refuses
+`--maas-tls-bundle` for any revision not verified to support that contract.
 
 External setup accepts one or both APIs; one key must cover the selected APIs.
 Credentials and model presets are checked before installation. Prices are loaded
@@ -126,7 +140,7 @@ Open the URL, accept the deployment certificate and paste the admin key.
 Clear the clipboard after login with `pbcopy < /dev/null`. Clipboard managers may retain copied keys.
 Open **Administration** at `/admin`: **Users** handles onboarding and managers;
 **Safety Net** sets defaults; **User quota** sets individual overrides.
-In the source candidate, **My usage → API keys** handles personal keys.
+The published image uses **My usage → API keys** for personal keys.
 Follow the [UI demo walkthrough](demo.md) for the
 onboarding, personal/team views, read-only impersonation, budgets, pricing and
 key replacement/offboarding.

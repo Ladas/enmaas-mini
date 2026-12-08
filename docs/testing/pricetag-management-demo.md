@@ -1,8 +1,8 @@
 # Management demo on RHEL
 
-**Mock demo:** use a dedicated benchmark VM. This branch's UI tests target the
-latest-upstream source candidate; published defaults still contain the previous
-account/key UI. All inference is synthetic; no real provider credentials are needed.
+**Mock demo:** use a dedicated benchmark VM. The published images include the
+account/key UI exercised by this demo. All inference is synthetic; no real
+provider credentials are needed.
 
 ## Install on a fresh benchmark host
 
@@ -13,14 +13,25 @@ No real provider credentials are accepted.
 
 ```sh
 read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
+sudo ./scripts/remote-gateway/credentials lab-tls --directory /root/maas-tls-bundle \
+  --hostname pricetag-maas --alt-hostname localhost --alt-hostname 127.0.0.1
+sudo mv /root/maas-tls-bundle/server-key.pem /root/maas-tls-bundle/server.key
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
   --mode mock --demo-fixture --yes --image-mode source \
-  --metering-revision e4ba826d5b1469d7f1167428792e498ffb4d92c7
+  --maas-tls-bundle /root/maas-tls-bundle \
+  --metering-revision 20fa70499a0b02e49d0d54abae99854c77760e7c
 ```
+
+This revision includes the auth/TLS hardening from
+[pricetag-metering PR #170](https://github.com/redhat-et/pricetag-metering/pull/170)
+and refuses unverified private HTTP MaaS validation, so `--maas-tls-bundle` is
+required. See [private MaaS HTTPS](../quickstarts/remote-gateway-pricetag/manual.md#private-maas-https).
 
 Keep TCP 8443 restricted to the testing IPs. Existing deployments are refused.
 For already-built images, use [image overrides](../quickstarts/remote-gateway-pricetag/images.md)
-or `scripts/pricetag/install-demo --help`. Database and key-management ports stay
+or `scripts/pricetag/install-demo --help`. The local-image demo also requires
+`--maas-tls-bundle /root/maas-tls-bundle`, provisioned as above; it validates
+the bundle before changing the host. Database and key-management ports stay
 private.
 
 ## Prepare the live UI demo
