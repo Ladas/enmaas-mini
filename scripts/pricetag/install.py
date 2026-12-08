@@ -227,8 +227,16 @@ def validate_private_bundle(bundle):
 
 
 def validate_deployed_maas_bundle(bundle):
-    """Confirm prepare.py copied the generated bundle byte-for-byte."""
+    """Confirm prepare.py copied the generated bundle byte-for-byte.
+
+    prepare.py hands the deployment to the service account: it chowns it to
+    root:praxis-svc and chmods files to 0640 and directories to 0750. The
+    deployed copy must therefore be group-readable by that account (the
+    container cannot read a root-only key), but not group-writable or
+    accessible to anyone else.
+    """
     from maas_transport import CA_DIR, TLS_DIR
+    group = pwd.getpwnam('praxis-svc').pw_gid
     validate_private_bundle(bundle)
     for source, destination in ((bundle / 'server.pem', DEPLOY / TLS_DIR / 'server.pem'),
                                 (bundle / 'server.key', DEPLOY / TLS_DIR / 'server.key'),
@@ -237,14 +245,15 @@ def validate_deployed_maas_bundle(bundle):
                 or not destination.is_file():
             raise ValueError(f'prepared MaaS TLS file is missing or invalid: {destination}')
         info = destination.lstat()
-        if info.st_uid != 0 or info.st_mode & 0o077:
-            raise ValueError(f'prepared MaaS TLS file is not root-owned and private: {destination}')
+        if info.st_uid != 0 or info.st_gid != group or info.st_mode & 0o027:
+            raise ValueError(f'prepared MaaS TLS file is not private to the service group: {destination}')
         if source.read_bytes() != destination.read_bytes():
             raise ValueError(f'prepare.py changed the MaaS TLS bundle: {destination}')
     for directory in (DEPLOY / TLS_DIR, DEPLOY / CA_DIR):
         info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o077:
-            raise ValueError(f'prepared MaaS TLS directory is not private: {directory}')
+        if not stat.S_ISDIR(info.st_mode) or info.st_uid != 0 or info.st_gid != group \
+                or info.st_mode & 0o027:
+            raise ValueError(f'prepared MaaS TLS directory is not private to the service group: {directory}')
 
 
 def mock_maas_bundle(hostname=None):

@@ -573,12 +573,23 @@ class InstallTest(unittest.TestCase):
         from maas_transport import CA_DIR, TLS_DIR
         real_lstat = Path.lstat
 
+        group = 995
+
+        # prepare.py hands the deployment to the service account: deployed
+        # files become 0640 root:praxis-svc and directories 0750
+        # root:praxis-svc. The staging source stays root-only.
         def owned(path, *args, **kwargs):
             info = real_lstat(path, *args, **kwargs)
-            mode = 0o40700 if stat.S_ISDIR(info.st_mode) else 0o100600
-            return SimpleNamespace(st_uid=0, st_mode=mode)
+            source = path == bundle or bundle in path.parents
+            if stat.S_ISDIR(info.st_mode):
+                mode = 0o40700 if source else 0o40750
+            else:
+                mode = 0o100600 if source else 0o100640
+            return SimpleNamespace(st_uid=0, st_gid=0 if source else group, st_mode=mode)
 
-        with tempfile.TemporaryDirectory() as directory:
+        with tempfile.TemporaryDirectory() as directory, \
+                patch.object(installer.pwd, 'getpwnam',
+                             return_value=SimpleNamespace(pw_gid=group)):
             base = Path(directory)
             bundle = base / 'maas-tls'
             bundle.mkdir()
@@ -601,21 +612,27 @@ class InstallTest(unittest.TestCase):
                     installer.validate_deployed_maas_bundle(bundle)
                 (deploy / CA_DIR / 'ca.pem').write_bytes(b'ca')
 
-                def key_is_public(path, *args, **kwargs):
-                    if path == deploy / TLS_DIR / 'server.key':
-                        return SimpleNamespace(st_uid=0, st_mode=0o100640)
-                    return owned(path, *args, **kwargs)
-                with patch.object(Path, 'lstat', key_is_public):
-                    with self.assertRaisesRegex(ValueError, 'not root-owned and private'):
-                        installer.validate_deployed_maas_bundle(bundle)
+                # The deployed copy must stay root-owned by the service group
+                # and must not be writable by that group or visible to others.
+                for gid, mode in ((0, 0o100644), (0, 0o100660), (1000, 0o100640)):
+                    with self.subTest(gid=gid, mode=mode):
+                        def key_is_public(path, *args, _gid=gid, _mode=mode, **kwargs):
+                            if path == deploy / TLS_DIR / 'server.key':
+                                return SimpleNamespace(st_uid=0, st_gid=_gid, st_mode=_mode)
+                            return owned(path, *args, **kwargs)
+                        with patch.object(Path, 'lstat', key_is_public):
+                            with self.assertRaisesRegex(ValueError, 'not private to the service group'):
+                                installer.validate_deployed_maas_bundle(bundle)
 
-                def directory_is_shared(path, *args, **kwargs):
-                    if path == deploy / TLS_DIR:
-                        return SimpleNamespace(st_uid=0, st_mode=0o40750)
-                    return owned(path, *args, **kwargs)
-                with patch.object(Path, 'lstat', directory_is_shared):
-                    with self.assertRaisesRegex(ValueError, 'not private'):
-                        installer.validate_deployed_maas_bundle(bundle)
+                for mode in (0o40755, 0o40770):
+                    with self.subTest(mode=mode):
+                        def directory_is_shared(path, *args, _mode=mode, **kwargs):
+                            if path == deploy / TLS_DIR:
+                                return SimpleNamespace(st_uid=0, st_gid=group, st_mode=_mode)
+                            return owned(path, *args, **kwargs)
+                        with patch.object(Path, 'lstat', directory_is_shared):
+                            with self.assertRaisesRegex(ValueError, 'not private to the service group'):
+                                installer.validate_deployed_maas_bundle(bundle)
 
     def test_mock_maas_bundle_stages_under_run_and_renames_generated_key(self):
         real_lstat = Path.lstat
