@@ -29,6 +29,124 @@ installer = module('install.py')
 benchmark = module('benchmark')
 
 
+class BuildMeteringTest(unittest.TestCase):
+    label = 'io.enmaas.pricetag.model-catalog-source'
+
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        self.source = Path(directory.name)
+        self.git('init', '-q')
+
+    def git(self, *args):
+        return subprocess.check_output(
+            ['git', '-C', self.source, '-c', 'user.name=Mini Test',
+             '-c', 'user.email=test@example.invalid', '-c', 'commit.gpgsign=false',
+             '-c', 'core.autocrlf=false', '-c', 'core.hooksPath=/dev/null', *args], text=True,
+        ).strip()
+
+    def commit(self, dockerfile):
+        (self.source / 'Dockerfile').write_text(dockerfile)
+        self.git('add', '--', 'Dockerfile')
+        self.git('commit', '-qm', 'Build fixture')
+        return self.git('rev-parse', 'HEAD')
+
+    def commit_bytes(self, dockerfile):
+        (self.source / 'Dockerfile').write_bytes(dockerfile)
+        self.git('add', '--', 'Dockerfile')
+        self.git('commit', '-qm', 'Raw build fixture')
+        return self.git('rev-parse', 'HEAD')
+
+    def build(self, revision, *options):
+        builder = module('build-metering')
+        subprocess_run = subprocess.run
+        argv = ['build-metering', '--source', str(self.source), '--revision', revision, *options]
+
+        def execute(command, **kwargs):
+            if command[:2] == ['podman', 'build']:
+                return subprocess.CompletedProcess(command, 0)
+            return subprocess_run(command, **kwargs)
+
+        with patch.object(sys, 'argv', argv), \
+                patch.object(builder.subprocess, 'run', side_effect=execute) as run, \
+                contextlib.redirect_stdout(io.StringIO()):
+            builder.main()
+        command = run.call_args.args[0]
+        self.assertEqual(command[:2], ['podman', 'build'])
+        labels = [value for option, value in zip(command, command[1:]) if option == '--label']
+        self.assertIn('org.opencontainers.image.revision=' + revision, labels)
+        self.assertIn('org.opencontainers.image.source=https://github.com/redhat-et/pricetag-metering', labels)
+        return labels, command
+
+    def test_build_uses_archived_final_stage_capability(self):
+        supported = self.commit(f'FROM scratch\nLABEL {self.label}="standalone-file"\n'
+                                'LABEL org.example.ignored=ignored\n')
+        legacy = self.commit('FROM scratch\n')
+        labels, command = self.build(supported, '--platform', 'linux/arm64', '--tag', 'localhost/test:catalog')
+        self.assertIn(self.label + '=standalone-file', labels)
+        self.assertNotIn('org.example.ignored=ignored', labels)
+        self.assertEqual(command[command.index('-t') + 1], 'localhost/test:catalog')
+        self.assertEqual(command[command.index('--platform') + 1], 'linux/arm64')
+
+        (self.source / 'Dockerfile').write_text(f'FROM scratch\nLABEL {self.label}=standalone-file\n')
+        labels, command = self.build(legacy, '--platform', 'linux/amd64')
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(command[command.index('-t') + 1], 'localhost/pricetag-metering:standalone-' + legacy[:7])
+        self.assertEqual(command[command.index('--platform') + 1], 'linux/amd64')
+
+    def test_build_accepts_lf_and_crlf_capability(self):
+        marker = f'LABEL {self.label}=standalone-file'.encode()
+        for name, newline in (('LF', b'\n'), ('CRLF', b'\r\n')):
+            with self.subTest(name=name):
+                revision = self.commit_bytes(b'FROM scratch' + newline + marker + newline)
+                labels, _ = self.build(revision)
+                self.assertIn(self.label + '=standalone-file', labels)
+
+    def test_build_rejects_unsupported_physical_lines_and_whitespace(self):
+        label = self.label.encode()
+        marker = b'LABEL ' + label + b'=standalone-file'
+        cases = {
+            'lone carriage return': b'FROM scratch\n# comment\r' + marker + b'\n',
+            'vertical tab hides final stage': b'FROM scratch AS first\n' + marker + b'\n\vFROM scratch\n',
+            'form feed hides conflicting label': b'FROM scratch\n' + marker + b'\n\fLABEL ' + label + b'=kubernetes\n',
+            'nul control character': b'FROM scratch\n' + marker + b'\n\x00LABEL ' + label + b'=kubernetes\n',
+            'c1 control character': b'FROM scratch\n' + marker + b'\n\xc2\x80LABEL ' + label + b'=kubernetes\n',
+            'unicode next line': b'FROM scratch\n' + marker + b'\n\xc2\x85LABEL ' + label + b'=kubernetes\n',
+            'unicode line separator': b'FROM scratch\n' + marker + b'\n\xe2\x80\xa8LABEL ' + label + b'=kubernetes\n',
+        }
+        for name, dockerfile in cases.items():
+            with self.subTest(name=name):
+                revision = self.commit_bytes(dockerfile)
+                labels, _ = self.build(revision)
+                self.assertEqual(len(labels), 2)
+
+    def test_build_does_not_infer_catalog_from_unsupported_declarations(self):
+        label = self.label
+        valid = f'LABEL {label}=standalone-file'
+        cases = {
+            'unsupported value': f'LABEL {label}=kubernetes',
+            'unclosed quote': f'LABEL {label}="standalone-file',
+            'duplicate': f'{valid}\n{valid}',
+            'ambiguous value': f'{valid}\nLABEL {label}=kubernetes',
+            'same directive has two values': f'{valid} {label}=kubernetes',
+            'shadowing quoted key': f'{valid}\nLABEL "io.enmaas."pricetag.model-catalog-source=kubernetes',
+            'missing equals': f'LABEL {label} standalone-file',
+            'comment': f'# {valid}',
+            'unrelated label': f'LABEL org.example.note="{label}=standalone-file"',
+            'builder stage only': f'{valid}\nFROM scratch',
+            'inline command': f'RUN echo {valid}',
+            'continued command': f'RUN echo \\\n{valid}',
+            'heredoc': f'RUN <<EOF\n{valid}\nEOF',
+            'nondefault frontend': f'FROM scratch\n{valid}',
+        }
+        for name, instructions in cases.items():
+            with self.subTest(name=name):
+                prefix = '# syntax=example.invalid/frontend\n' if name == 'nondefault frontend' else 'FROM scratch\n'
+                revision = self.commit(prefix + instructions + '\n')
+                labels, _ = self.build(revision)
+                self.assertEqual(len(labels), 2)
+
+
 class InstallTest(unittest.TestCase):
     def test_explicit_headless_does_not_prompt_on_a_tty(self):
         for mode, provider_flags in (
