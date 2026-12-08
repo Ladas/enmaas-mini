@@ -16,6 +16,10 @@ spec = importlib.util.spec_from_file_location('install_orchestration_subject', R
 installer = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(installer)
 
+CATALOG_CAPABILITY_TEMPLATE = (
+    '{{eq (index .Labels "io.enmaas.pricetag.model-catalog-source") "standalone-file"}}')
+REAL_RUN = installer.run
+
 
 class Pipeline(unittest.TestCase):
     def setUp(self):
@@ -91,9 +95,89 @@ class Pipeline(unittest.TestCase):
             self.assertEqual(file.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.commands[-1][0], 'curl')
         self.assertIn('--cacert', self.commands[-1])
+        self.assertNotIn('--standalone-model-catalog', command)
+        self.assertNotIn('catalog-secret', self.output.getvalue())
         self.assertNotIn('--insecure', self.commands[-1])
         self.assertIn('Installation complete', self.output.getvalue())
         self.assertNotIn('Benchmark: sudo',self.output.getvalue())
+
+    def test_catalog_source_uses_capability_of_exact_imported_image(self):
+        original = installer.run
+
+        def run(command, *args, **kwargs):
+            original(command, *args, **kwargs)
+            if command[:4] == ['service-user', 'podman', 'image', 'inspect']:
+                self.assertEqual(command[4], 'sha256:' + '3' * 64)
+                self.assertEqual(command[-1], CATALOG_CAPABILITY_TEMPLATE)
+                return 'true'
+            return ''
+
+        with patch.object(installer, 'run', side_effect=run):
+            installer.install(self.args())
+        self.assertIn('--standalone-model-catalog', self.preparation())
+        self.assertIn('catalog-secret', self.output.getvalue())
+
+    def install_with_catalog_label(self, label, inspection_output=None):
+        """Run the real install dispatch and stdout capture against a fake Podman."""
+        commands = []
+
+        def run_subprocess(command, **kwargs):
+            command = list(map(str, command))
+            commands.append(command)
+            if command == ['service-user', 'podman', 'volume', 'exists', 'pricetag-data']:
+                return SimpleNamespace(returncode=1, stdout='')
+            if command[:4] == ['service-user', 'podman', 'image', 'inspect']:
+                self.assertEqual(command[4], 'sha256:' + '3' * 64)
+                self.assertEqual(command[-1], CATALOG_CAPABILITY_TEMPLATE)
+                output = inspection_output
+                if output is None:
+                    output = ('true' if label == 'standalone-file' else 'false') + '\n'
+                return SimpleNamespace(returncode=0, stdout=output)
+            return SimpleNamespace(returncode=0, stdout='')
+
+        with patch.object(installer, 'run', REAL_RUN), \
+                patch.object(installer.subprocess, 'run', side_effect=run_subprocess), \
+                patch.object(installer, 'import_image',
+                             side_effect=['sha256:'+'1'*64, 'sha256:'+'2'*64, 'sha256:'+'3'*64]), \
+                patch.object(installer, 'LOG', None):
+            installer.install(self.args())
+        return commands
+
+    def test_catalog_capability_gate_requires_exact_oci_label(self):
+        cases = (
+            ('standalone-file', True),
+            ('', False),
+            ('experimental', False),
+            (' standalone-file', False),
+            ('standalone-file ', False),
+            ('standalone-file\t', False),
+            ('standalone-file\n', False),
+        )
+        for label, expected in cases:
+            with self.subTest(label=label):
+                self.output.seek(0)
+                self.output.truncate(0)
+                commands = self.install_with_catalog_label(label)
+                preparation = next(
+                    command for command in commands
+                    if str(ROOT/'scripts/pricetag/prepare.py') in command)
+                enabled = '--standalone-model-catalog' in preparation
+                self.assertEqual(enabled, expected)
+                self.assertEqual(
+                    'PriceTag catalog credential' in self.output.getvalue(), expected)
+
+    def test_catalog_gate_handles_terminal_newline_on_boolean_output(self):
+        for output, expected in (('true\n', True), ('false\n', False)):
+            with self.subTest(output=output):
+                self.output.seek(0)
+                self.output.truncate(0)
+                commands = self.install_with_catalog_label('unused', inspection_output=output)
+                preparation = next(
+                    command for command in commands
+                    if str(ROOT/'scripts/pricetag/prepare.py') in command)
+                self.assertEqual('--standalone-model-catalog' in preparation, expected)
+                self.assertEqual(
+                    'PriceTag catalog credential' in self.output.getvalue(), expected)
 
     def test_real_providers_export_without_mock_and_hide_credentials(self):
         args = self.args('--mode', 'real', '--provider', 'openai', '--provider', 'external',
