@@ -29,7 +29,9 @@ required. See [private MaaS HTTPS](../quickstarts/remote-gateway-pricetag/manual
 
 Keep TCP 8443 restricted to the testing IPs. Existing deployments are refused.
 For already-built images, use [image overrides](../quickstarts/remote-gateway-pricetag/images.md)
-or `scripts/pricetag/install-demo --help`. Database and key-management ports stay
+or `scripts/pricetag/install-demo --help`. The local-image demo also requires
+`--maas-tls-bundle /root/maas-tls-bundle`, provisioned as above; it validates
+the bundle before changing the host. Database and key-management ports stay
 private.
 
 ## Prepare the live UI demo

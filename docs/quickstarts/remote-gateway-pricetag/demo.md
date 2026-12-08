@@ -65,10 +65,14 @@ As superadmin, open **Administration → User keys**:
 2. Choose **View selected user’s usage** or **View selected user’s team**.
    Confirm in the **Change dashboard view** dialog with **Continue**.
    **Cancel** or Escape keeps the current view; direct URLs use a styled confirmation page.
-3. Show the **Viewing as** banner. Personal Usage must contain only the selected
-   identity; the team view must contain only that identity's authorized subtree.
-4. Choose **Return to administrator view** in the personal-view banner and confirm. Aggregate Usage and
-   administrator controls are available again.
+3. On personal usage, check the selected identity in the page header. The team
+   view retains its **Viewing as** banner. Personal usage must contain only the
+   selected identity; the team view must contain only that identity's authorized subtree.
+4. To leave the personal view, choose **Logout**, confirm **Continue**, then sign
+   in again with your administrator key. The published personal account page
+   has no impersonation banner or **Return to administrator view** control.
+   In the team-view banner, **Return to administrator view** still restores the
+   administrator view after confirmation.
 
 Impersonation is read-only: it does not grant the target your administrator
 privileges or allow key issuance or other business changes. Inactive or missing

@@ -41,14 +41,20 @@ let stage='setup';
   assert.match(await page.locator('#who-name').textContent(),/^\s*alice\s*$/i);
   await page.locator('#kpi-spend').waitFor({state:'visible'});
   const keyResponse=await page.context().request.post(base+'/me/keys',{headers:{Origin:base},data:{name:'forbidden-impersonated-key',expiresIn:'1h'},maxRedirects:0});assert.equal(keyResponse.status(),403);
-  stage='return to administrator';
-  // The banner link is gone; clearing the scoped view goes through the same
-  // confirmation-protected impersonation endpoint without a target.
-  const returned=await page.goto(base+'/admin/impersonate');
-  assert.ok(returned&&returned.status()===200,'impersonation confirmation page must render');
-  await page.getByRole('heading',{name:'Change dashboard view'}).waitFor();
+  stage='leave scoped view through account logout';
+  // Exercise controls the released account page actually provides. It has
+  // no return-to-admin link; leaving the scoped session requires logout and
+  // signing back in with the administrator's own key.
+  await page.getByRole('button',{name:'Logout',exact:true}).click();
+  await page.getByRole('heading',{name:'Sign out',exact:true}).waitFor();
   assert.equal((await who()).user,'alice');
-  await confirmDashboard();assert.equal((await who()).user,'admin');assert.equal((await who()).impersonating,false);
+  assert.equal((await who()).impersonating,true);
+  await Promise.all([page.waitForURL(u=>u.pathname==='/login'),page.getByRole('button',{name:'Continue',exact:true}).click()]);
+  assert.equal((await page.context().request.get(base+'/api/v1/whoami')).status(),401);
+  stage='administrator signs back in';
+  await page.locator('#api_key').fill(key);
+  await Promise.all([page.waitForURL(u=>u.pathname!=='/login'),page.getByRole('button',{name:'Sign In',exact:true}).click()]);
+  assert.equal((await who()).user,'admin');assert.equal((await who()).impersonating,false);
   stage='direct URL retains GET confirmation fallback';const fallback=await page.goto(base+'/admin/impersonate?as=admin');
   assert.equal(fallback.status(),200);assert.match(fallback.headers()['content-security-policy'],/default-src 'none'/);
   assert.equal(await page.evaluate(async()=>{try{await fetch('/api/v1/whoami');return false;}catch{return true;}}),true,'confirmation CSP must deny script-initiated API access');
@@ -57,6 +63,6 @@ let stage='setup';
   stage='nonexistent impersonation target rejected';
   const missing=await page.context().request.post(base+'/admin/impersonate?as=missing-test-identity',{headers:{Origin:base},maxRedirects:0});assert.equal(missing.status(),403);assert.equal((await who()).user,'admin');
   stage='logout confirmation';await page.goto(base+'/logout');await page.getByRole('heading',{name:'Sign out'}).waitFor();assert.equal((await who()).user,'admin');await Promise.all([page.waitForURL(u=>u.pathname==='/login'),page.getByRole('button',{name:'Continue',exact:true}).click()]);
-  console.log('PASS: view-as/logout require same-origin confirmation; impersonated key issuance denied; admin identity restored');
+  console.log('PASS: view-as/logout require same-origin confirmation; impersonated key issuance denied; account logout and administrator sign-in restore access');
  }finally{await browser.close();}
 })().catch(()=>{console.error('FAIL at '+stage+'; sensitive details withheld');process.exitCode=1});

@@ -52,9 +52,11 @@ read -r -p 'Gateway IP or DNS: ' GATEWAY_HOST
 read -r -p 'MaaS repository@sha256:digest: ' MAAS_IMAGE
 read -r -p 'PriceTag repository@sha256:digest: ' METERING_IMAGE
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
-  --image-mode published --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE"
+  --image-mode published --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE" \
+  --maas-tls-bundle /root/maas-tls
 ```
 
+Provision the [private MaaS bundle](manual.md#private-maas-https) first.
 Provider selection and hidden credential prompts follow. For unattended
 configuration, combine these options with the [private credential-file
 options](providers.md). Never put provider keys in command-line arguments.

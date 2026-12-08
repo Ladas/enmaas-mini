@@ -22,9 +22,18 @@ Prepare the provider key on this host using the protected-file procedure in
 [provider management](providers.md). Pass the **absolute file path**, never the key
 value. The file must be owned by the invoking administrator and private.
 
+Provision the separate [private MaaS TLS bundle](manual.md#private-maas-https)
+at `/root/maas-tls` before installation. It must contain `server.pem`,
+`server.key` and `ca.pem`, with certificates valid for `pricetag-maas`,
+`localhost` and `127.0.0.1`. Keep the root-owned bundle directory at mode
+`0700` and its files at mode `0600`. This is required for both published
+images and the default source build; `--tls-bundle` for public gateway
+HTTPS does not replace it.
+
 ```console
 sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
   --provider openai --openai-key-file /root/openai.key \
+  --maas-tls-bundle /root/maas-tls \
   --image-mode published --no-sample-users --non-interactive --yes
 ```
 
@@ -40,6 +49,7 @@ sudo scripts/pricetag/install --hostname "$GATEWAY_HOST" \
   --external-openai-url https://provider.example/v1 \
   --external-messages-url https://provider.example \
   --external-key-file /root/external.key \
+  --maas-tls-bundle /root/maas-tls \
   --image-mode published --no-sample-users --non-interactive --yes
 ```
 

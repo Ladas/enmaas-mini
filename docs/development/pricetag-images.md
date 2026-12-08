@@ -13,6 +13,12 @@ The immutable pin lives in `scripts/pricetag/install.py`
 source revision). It is published as `linux/amd64` only; there is no `latest`
 tag and no automatic deployment update.
 
+The pinned personal account UI identifies an impersonated user in its header,
+but has no impersonation banner or return-to-administrator control. This release
+uses the visible **Logout** and administrator sign-in path to leave that view;
+the browser suite exercises it. Restoring a direct return control requires a
+new upstream image. See the [scoped-view walkthrough](../quickstarts/remote-gateway-pricetag/demo.md#3-inspect-a-users-view-through-impersonation).
+
 MaaS is likewise not built here: the installer pins the published
 `quay.io/redhat-et/enmaas-api` image from the
 [maas-api repository](https://github.com/redhat-et/maas-api).

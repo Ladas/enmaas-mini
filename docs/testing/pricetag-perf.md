@@ -22,11 +22,15 @@ Quadlet services. It needs no upstream provider credentials. For manual image
 preparation, follow [the image steps](../quickstarts/remote-gateway-pricetag/manual.md#1-prepare-rhel-and-images),
 then prepare the mock configuration using the image variables from those steps:
 
+The manual image steps also provision `/root/maas-tls`. Pass that bundle to
+preparation: the pinned metering image requires verified private MaaS HTTPS.
+
 ```console
 GATEWAY_HOST='PERFORMANCE_VM_PUBLIC_IP_OR_DNS'
 sudo python3 scripts/pricetag/prepare.py --mock-provider \
   --hostname "$GATEWAY_HOST" --praxis-image "$PRAXIS_IMAGE" \
   --maas-image "$MAAS_IMAGE" --metering-image "$METERING_IMAGE" \
+  --maas-tls-bundle /root/maas-tls \
   --price-sources configs/pricetag/perf-price-sources.json --monthly-usd 5
 sudo scripts/pricetag/start
 ```

@@ -140,8 +140,12 @@ chmod 600 /path/to/pricetag.key
 
 As superadmin, select the user in **Administration → User keys → Issue onboarding key**
 and choose **View selected user’s usage** or **View selected user’s team**.
-Confirm **Continue**; no key needs to be issued or copied. The **Viewing as** banner
-identifies the target. Use **Return to administrator view** and confirm to restore your view.
+Confirm **Continue**; no key needs to be issued or copied. The personal page
+identifies the target in its header. To leave that view, choose **Logout**,
+confirm **Continue**, and sign in again with your administrator key. The
+published personal page has no impersonation banner or return control. The
+team page retains its **Viewing as** banner and **Return to administrator view**
+action; confirm it to restore your administrator view.
 
 Impersonation is read-only and follows the target's current identity/team scope.
 It does not allow administrative changes or key issuance. To demonstrate the
