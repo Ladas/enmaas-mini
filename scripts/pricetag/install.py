@@ -47,6 +47,11 @@ SOURCE_METERING_TREE = 'cf51c632f45b4b9db8b68b13e797a8c4f78fa6ca'
 TRUSTED_METERING_TREES = {SOURCE_METERING_COMMIT: SOURCE_METERING_TREE}
 if METERING_COMMIT != SOURCE_METERING_COMMIT:
     TRUSTED_METERING_TREES[METERING_COMMIT] = PUBLISHED_METERING_TREE
+# The external-services OIDC deployment builds this separately reviewed
+# candidate (Ladas fork; see external-auth.md and the planner in
+# tests/external-services/services.py) instead of the default published line.
+OIDC_METERING_COMMIT = '2281e1a84bfc3b998e7db36bc01bae88130bfcdd'
+TRUSTED_METERING_TREES[OIDC_METERING_COMMIT] = '5831b32bfe0836712275599e95397160a5dec6a3'
 METERING_REPO = 'https://github.com/redhat-et/pricetag-metering.git'
 PRAXIS_IMAGE = 'quay.io/redhat-et/praxis-ai@sha256:240bcdaa73f4ca81a670dc0451db3072aa5190eca71f2af13c5ddfb75e49abdc'
 PRAXIS_REVISION = '548f61ccef002f275056982d5104dc161e886210'

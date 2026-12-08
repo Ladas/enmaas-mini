@@ -465,22 +465,34 @@ class InstallTest(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             self.image_args('--maas-tls-bundle', '/root/maas-tls',
                             '--metering-revision', installer.LEGACY_METERING_COMMIT)
-        args = self.image_args('--maas-tls-bundle', '/root/maas-tls')
-        args.plan, args.yes = False, True
-        with patch.object(tls_bundle, 'validate_maas_bundle', side_effect=ValueError('fixture invalid bundle')) as validate, \
-             patch.object(installer, 'preflight') as preflight, contextlib.redirect_stdout(io.StringIO()):
-            with self.assertRaisesRegex(ValueError, 'fixture invalid bundle'):
-                installer.install(args)
-        validate.assert_called_once_with(Path('/root/maas-tls'), 'pricetag-maas')
-        preflight.assert_not_called()
+        # Use a bundle path under a directory the unprivileged test runner can
+        # stat; install() checks existence before validating the bundle.
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / 'maas-tls'
+            args = self.image_args('--maas-tls-bundle', str(bundle))
+            args.plan, args.yes = False, True
+            with patch.object(tls_bundle, 'validate_maas_bundle', side_effect=ValueError('fixture invalid bundle')) as validate, \
+                 patch.object(installer, 'preflight') as preflight, contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, 'fixture invalid bundle'):
+                    installer.install(args)
+            validate.assert_called_once_with(bundle, 'pricetag-maas')
+            preflight.assert_not_called()
 
     def test_preflight_requires_pre_issued_maas_bundle(self):
-        with patch.object(installer.os, 'geteuid', return_value=0), \
-                patch.object(Path, 'read_text', return_value='ID=rhel\n'):
-            with self.assertRaisesRegex(ValueError, '--maas-tls-bundle is required'):
-                installer.preflight('mock', installer.METERING_COMMIT)
-            installer.preflight('mock', installer.METERING_COMMIT, None, True)
-            installer.preflight('mock', installer.METERING_COMMIT, Path('/root/maas-tls'))
+        # Point the host paths at an empty temporary area: the unprivileged
+        # test runner cannot stat the real /root locations.
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            with patch.object(installer, 'DEPLOY', base / 'deploy'), \
+                    patch.object(installer, 'ADMIN', base / 'admin'), \
+                    patch.object(installer, 'INPUTS', base / 'inputs'), \
+                    patch.object(installer, 'CACHE', base / 'cache'), \
+                    patch.object(installer.os, 'geteuid', return_value=0), \
+                    patch.object(Path, 'read_text', return_value='ID=rhel\n'):
+                with self.assertRaisesRegex(ValueError, '--maas-tls-bundle is required'):
+                    installer.preflight('mock', installer.METERING_COMMIT)
+                installer.preflight('mock', installer.METERING_COMMIT, None, True)
+                installer.preflight('mock', installer.METERING_COMMIT, base / 'maas-tls')
 
     def test_source_checkout_head_must_match_requested_commit(self):
         args = self.image_args('--image-mode', 'source')
