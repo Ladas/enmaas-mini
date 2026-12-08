@@ -6,9 +6,11 @@ import contextlib
 import io
 import json
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
@@ -493,6 +495,318 @@ class InstallTest(unittest.TestCase):
                     installer.preflight('mock', installer.METERING_COMMIT)
                 installer.preflight('mock', installer.METERING_COMMIT, None, True)
                 installer.preflight('mock', installer.METERING_COMMIT, base / 'maas-tls')
+
+    def test_self_signed_bundle_options_are_mock_only_and_exclusive(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            installer.parse_args(['--hostname', 'gateway.example', '--plan', '--provider',
+                                  'openai', '--maas-tls-self-signed'])
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            self.image_args('--maas-tls-bundle', '/root/maas-tls', '--maas-tls-self-signed')
+
+    def test_preflight_rejects_self_signed_bundle_outside_mock_mode(self):
+        with self.assertRaisesRegex(ValueError, 'only supported with --mode mock'):
+            installer.preflight('real', installer.METERING_COMMIT, None, True)
+
+    def test_divergent_published_pin_gets_its_own_trusted_tree(self):
+        trees = installer.trusted_metering_trees()
+        self.assertEqual(trees[installer.SOURCE_METERING_COMMIT], installer.SOURCE_METERING_TREE)
+        self.assertEqual(trees[installer.OIDC_METERING_COMMIT], installer.OIDC_METERING_TREE)
+        with patch.object(installer, 'METERING_COMMIT', 'f' * 40), \
+                patch.object(installer, 'PUBLISHED_METERING_TREE', 'e' * 40):
+            diverged = installer.trusted_metering_trees()
+        self.assertEqual(diverged['f' * 40], 'e' * 40)
+
+    def test_unreviewed_source_tree_is_refused_before_fetching(self):
+        with self.assertRaisesRegex(ValueError, 'not a reviewed commit'):
+            installer.verify_metering_tree('c' * 40)
+
+    def test_private_bundle_requires_root_owned_regular_files(self):
+        real_lstat = Path.lstat
+
+        def owned(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            mode = 0o40700 if stat.S_ISDIR(info.st_mode) else 0o100600
+            return SimpleNamespace(st_uid=0, st_mode=mode)
+
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / 'maas-tls'
+            bundle.mkdir()
+            for name in ('server.pem', 'server.key', 'ca.pem'):
+                (bundle / name).write_bytes(name.encode())
+            with patch.object(Path, 'lstat', owned):
+                installer.validate_private_bundle(bundle)
+            # The bundle directory must be a root-owned directory without
+            # group or world access; each failure is refused on its own.
+            for uid, mode in ((0, 0o100600), (1000, 0o40700), (0, 0o40750)):
+                with self.subTest(uid=uid, mode=mode):
+                    def metadata(path, *args, _uid=uid, _mode=mode, **kwargs):
+                        info = real_lstat(path, *args, **kwargs)
+                        if stat.S_ISDIR(info.st_mode):
+                            return SimpleNamespace(st_uid=_uid, st_mode=_mode)
+                        return SimpleNamespace(st_uid=0, st_mode=0o100600)
+                    with patch.object(Path, 'lstat', metadata):
+                        with self.assertRaisesRegex(ValueError, 'root-owned, private directory'):
+                            installer.validate_private_bundle(bundle)
+            # A member must exist as a regular file...
+            (bundle / 'server.key').unlink()
+            with patch.object(Path, 'lstat', owned):
+                with self.assertRaisesRegex(ValueError, 'missing a regular server.key'):
+                    installer.validate_private_bundle(bundle)
+            (bundle / 'server.key').symlink_to(bundle / 'missing')
+            with patch.object(Path, 'lstat', owned):
+                with self.assertRaisesRegex(ValueError, 'missing a regular server.key'):
+                    installer.validate_private_bundle(bundle)
+            # ...and stay root-owned without group access.
+            (bundle / 'server.key').unlink()
+            (bundle / 'server.key').write_bytes(b'key')
+
+            def key_is_public(path, *args, **kwargs):
+                if path == bundle / 'server.key':
+                    return SimpleNamespace(st_uid=0, st_mode=0o100640)
+                return owned(path, *args, **kwargs)
+            with patch.object(Path, 'lstat', key_is_public):
+                with self.assertRaisesRegex(ValueError, 'server.key must be root-owned'):
+                    installer.validate_private_bundle(bundle)
+
+    def test_deployed_maas_bundle_must_match_the_prepared_source(self):
+        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+        from maas_transport import CA_DIR, TLS_DIR
+        real_lstat = Path.lstat
+
+        def owned(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            mode = 0o40700 if stat.S_ISDIR(info.st_mode) else 0o100600
+            return SimpleNamespace(st_uid=0, st_mode=mode)
+
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            bundle = base / 'maas-tls'
+            bundle.mkdir()
+            deploy = base / 'deploy'
+            (deploy / TLS_DIR).mkdir(parents=True)
+            (deploy / CA_DIR).mkdir(parents=True)
+            for name in ('server.pem', 'server.key'):
+                (bundle / name).write_bytes(name.encode())
+                (deploy / TLS_DIR / name).write_bytes(name.encode())
+            (bundle / 'ca.pem').write_bytes(b'ca')
+            (deploy / CA_DIR / 'ca.pem').write_bytes(b'ca')
+            with patch.object(installer, 'DEPLOY', deploy), patch.object(Path, 'lstat', owned):
+                installer.validate_deployed_maas_bundle(bundle)
+                (deploy / TLS_DIR / 'server.key').unlink()
+                with self.assertRaisesRegex(ValueError, 'missing or invalid'):
+                    installer.validate_deployed_maas_bundle(bundle)
+                (deploy / TLS_DIR / 'server.key').write_bytes(b'server.key')
+                (deploy / CA_DIR / 'ca.pem').write_bytes(b'changed')
+                with self.assertRaisesRegex(ValueError, 'prepare.py changed'):
+                    installer.validate_deployed_maas_bundle(bundle)
+                (deploy / CA_DIR / 'ca.pem').write_bytes(b'ca')
+
+                def key_is_public(path, *args, **kwargs):
+                    if path == deploy / TLS_DIR / 'server.key':
+                        return SimpleNamespace(st_uid=0, st_mode=0o100640)
+                    return owned(path, *args, **kwargs)
+                with patch.object(Path, 'lstat', key_is_public):
+                    with self.assertRaisesRegex(ValueError, 'not root-owned and private'):
+                        installer.validate_deployed_maas_bundle(bundle)
+
+                def directory_is_shared(path, *args, **kwargs):
+                    if path == deploy / TLS_DIR:
+                        return SimpleNamespace(st_uid=0, st_mode=0o40750)
+                    return owned(path, *args, **kwargs)
+                with patch.object(Path, 'lstat', directory_is_shared):
+                    with self.assertRaisesRegex(ValueError, 'not private'):
+                        installer.validate_deployed_maas_bundle(bundle)
+
+    def test_mock_maas_bundle_stages_under_run_and_renames_generated_key(self):
+        real_lstat = Path.lstat
+
+        def owned(path, *args, **kwargs):
+            info = real_lstat(path, *args, **kwargs)
+            mode = 0o40700 if stat.S_ISDIR(info.st_mode) else 0o100600
+            return SimpleNamespace(st_uid=0, st_mode=mode)
+
+        with tempfile.TemporaryDirectory() as directory:
+            staging = Path(directory) / 'staging'
+            staging.mkdir()
+            bundle = staging / 'maas-tls'
+
+            def generate_with_separate_key(command, **kwargs):
+                bundle.mkdir()
+                (bundle / 'server.pem').write_bytes(b'cert')
+                (bundle / 'server-key.pem').write_bytes(b'key')
+                (bundle / 'ca.pem').write_bytes(b'ca')
+            with patch.object(installer.tempfile, 'mkdtemp', return_value=str(staging)), \
+                    patch.object(installer, 'run', side_effect=generate_with_separate_key) as runner, \
+                    patch.object(Path, 'lstat', owned):
+                self.assertEqual(installer.mock_maas_bundle('gateway.example'), (staging, bundle))
+            self.assertFalse((bundle / 'server-key.pem').exists())
+            self.assertEqual((bundle / 'server.key').read_bytes(), b'key')
+            command = [str(part) for part in runner.call_args.args[0]]
+            self.assertIn('lab-tls', command)
+            self.assertEqual(command[command.index('--hostname') + 1], 'pricetag-maas')
+            self.assertIn('gateway.example', command)
+
+            # Without a hostname the default names are used, and a directly
+            # named server.key is accepted as generated.
+            direct = Path(directory) / 'direct'
+            direct.mkdir()
+            direct_bundle = direct / 'maas-tls'
+
+            def generate_direct_key(command, **kwargs):
+                direct_bundle.mkdir()
+                (direct_bundle / 'server.pem').write_bytes(b'cert')
+                (direct_bundle / 'server.key').write_bytes(b'key')
+                (direct_bundle / 'ca.pem').write_bytes(b'ca')
+            with patch.object(installer.tempfile, 'mkdtemp', return_value=str(direct)), \
+                    patch.object(installer, 'run', side_effect=generate_direct_key), \
+                    patch.object(Path, 'lstat', owned):
+                self.assertEqual(installer.mock_maas_bundle(), (direct, direct_bundle))
+
+            # Staging that is not a private root directory is refused.
+            with patch.object(installer.tempfile, 'mkdtemp', return_value=str(direct)), \
+                    patch.object(Path, 'lstat', lambda path, *args, **kwargs:
+                                 SimpleNamespace(st_uid=1000, st_mode=0o40700)):
+                with self.assertRaisesRegex(ValueError, 'staging directory is not private'):
+                    installer.mock_maas_bundle()
+
+            # A generated bundle with two server keys is refused.
+            duplicated = Path(directory) / 'duplicated'
+            duplicated.mkdir()
+            duplicate_bundle = duplicated / 'maas-tls'
+
+            def generate_two_keys(command, **kwargs):
+                duplicate_bundle.mkdir()
+                (duplicate_bundle / 'server.pem').write_bytes(b'cert')
+                (duplicate_bundle / 'server-key.pem').write_bytes(b'key')
+                (duplicate_bundle / 'server.key').write_bytes(b'other')
+                (duplicate_bundle / 'ca.pem').write_bytes(b'ca')
+            with patch.object(installer.tempfile, 'mkdtemp', return_value=str(duplicated)), \
+                    patch.object(installer, 'run', side_effect=generate_two_keys), \
+                    patch.object(Path, 'lstat', owned):
+                with self.assertRaisesRegex(ValueError, 'two server keys'):
+                    installer.mock_maas_bundle()
+
+            # Failures remove the staging directory and report the cause.
+            failed = Path(directory) / 'failed'
+            failed.mkdir()
+            with patch.object(installer.tempfile, 'mkdtemp', return_value=str(failed)), \
+                    patch.object(installer, 'run', side_effect=ValueError('credentials failed')), \
+                    patch.object(Path, 'lstat', owned):
+                with self.assertRaisesRegex(ValueError, 'credentials failed'):
+                    installer.mock_maas_bundle()
+            self.assertFalse(failed.exists())
+
+            # An unusable /run is reported instead of failing obscurely.
+            with patch.object(installer.tempfile, 'mkdtemp',
+                              side_effect=PermissionError('read-only /run')):
+                with self.assertRaisesRegex(ValueError, 'could not create mock MaaS TLS staging'):
+                    installer.mock_maas_bundle()
+
+    def test_existing_bundle_directory_is_privately_validated_before_preflight(self):
+        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+        import tls_bundle
+        with tempfile.TemporaryDirectory() as directory:
+            bundle = Path(directory) / 'maas-tls'
+            bundle.mkdir()
+            args = self.image_args('--maas-tls-bundle', str(bundle))
+            args.plan, args.yes = False, True
+            with patch.object(installer, 'validate_private_bundle') as private, \
+                    patch.object(tls_bundle, 'validate_maas_bundle',
+                                 side_effect=ValueError('fixture stop')) as validate, \
+                    patch.object(installer, 'preflight') as preflight, \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, 'fixture stop'):
+                    installer.install(args)
+            private.assert_called_once_with(bundle)
+            validate.assert_called_once_with(bundle, 'pricetag-maas')
+            preflight.assert_not_called()
+
+    def test_self_signed_mock_install_validates_the_deployed_bundle_and_cleans_up(self):
+        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+        import tls_bundle
+        args = self.image_args('--maas-tls-self-signed')
+        args.plan, args.yes, args.mock_profiles = False, True, False
+        with tempfile.TemporaryDirectory() as directory:
+            staging = Path(directory) / 'staging'
+            bundle = staging / 'maas-tls'
+            with contextlib.ExitStack() as stack:
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                for name, value in [('preflight', None), ('provider_module', None),
+                                    ('collect_providers', []), ('open_log', None),
+                                    ('service_prefix', ['service-exec']),
+                                    ('acquire_images', (args.maas_image, args.metering_image))]:
+                    stack.enter_context(patch.object(installer, name, return_value=value))
+                stack.enter_context(patch.object(installer, 'mock_maas_bundle',
+                                                 return_value=(staging, bundle)))
+                stack.enter_context(patch.object(tls_bundle, 'validate_maas_bundle'))
+                deployed = stack.enter_context(patch.object(installer, 'validate_deployed_maas_bundle'))
+                stack.enter_context(patch.object(installer.platform, 'machine', return_value='x86_64'))
+                stack.enter_context(patch.object(installer.os, 'umask'))
+                stack.enter_context(patch.object(installer.pwd, 'getpwnam',
+                                                 return_value=SimpleNamespace(pw_uid=999999)))
+                stack.enter_context(patch.object(Path, 'glob', return_value=[]))
+                stack.enter_context(patch.object(installer.subprocess, 'run',
+                                                 return_value=SimpleNamespace(returncode=1)))
+                stack.enter_context(patch.object(installer, 'import_image',
+                                                 side_effect=['sha256:' + letter * 64 for letter in 'abc']))
+                runner = stack.enter_context(patch.object(installer, 'run'))
+                removed = stack.enter_context(patch.object(installer.shutil, 'rmtree'))
+                installer.install(args)
+            deployed.assert_called_once_with(bundle)
+            prepare = next(c.args[0] for c in runner.call_args_list
+                           if str(ROOT / 'scripts/pricetag/prepare.py') in list(map(str, c.args[0])))
+            self.assertEqual(prepare[prepare.index('--maas-tls-bundle') + 1], bundle)
+            removed.assert_called_once_with(staging, ignore_errors=True)
+            self.assertIsNone(args.maas_tls_bundle)
+
+    def test_self_signed_mock_bundle_is_retained_for_diagnosis_when_validation_fails(self):
+        sys.path.insert(0, str(ROOT / 'scripts/pricetag'))
+        import tls_bundle
+        args = self.image_args('--maas-tls-self-signed')
+        args.plan, args.yes, args.mock_profiles = False, True, False
+        with tempfile.TemporaryDirectory() as directory:
+            staging = Path(directory) / 'staging'
+            bundle = staging / 'maas-tls'
+            with contextlib.ExitStack() as stack:
+                errors = io.StringIO()
+                stack.enter_context(contextlib.redirect_stderr(errors))
+                stack.enter_context(contextlib.redirect_stdout(io.StringIO()))
+                for name, value in [('preflight', None), ('provider_module', None),
+                                    ('collect_providers', []), ('open_log', None),
+                                    ('service_prefix', ['service-exec']),
+                                    ('acquire_images', (args.maas_image, args.metering_image))]:
+                    stack.enter_context(patch.object(installer, name, return_value=value))
+                stack.enter_context(patch.object(installer, 'mock_maas_bundle',
+                                                 return_value=(staging, bundle)))
+                stack.enter_context(patch.object(tls_bundle, 'validate_maas_bundle'))
+                stack.enter_context(patch.object(installer, 'validate_deployed_maas_bundle',
+                                                 side_effect=ValueError('deployed copy differs')))
+                stack.enter_context(patch.object(installer.platform, 'machine', return_value='x86_64'))
+                stack.enter_context(patch.object(installer.os, 'umask'))
+                stack.enter_context(patch.object(installer.pwd, 'getpwnam',
+                                                 return_value=SimpleNamespace(pw_uid=999999)))
+                stack.enter_context(patch.object(Path, 'glob', return_value=[]))
+                stack.enter_context(patch.object(installer.subprocess, 'run',
+                                                 return_value=SimpleNamespace(returncode=1)))
+                stack.enter_context(patch.object(installer, 'import_image',
+                                                 side_effect=['sha256:' + letter * 64 for letter in 'abc']))
+                stack.enter_context(patch.object(installer, 'run'))
+                removed = stack.enter_context(patch.object(installer.shutil, 'rmtree'))
+                with self.assertRaisesRegex(ValueError, 'deployed copy differs'):
+                    installer.install(args)
+            removed.assert_not_called()
+            self.assertIn('retained at ' + str(bundle), errors.getvalue())
+            self.assertIsNone(args.maas_tls_bundle)
+
+    def test_self_signed_bundle_never_bootstraps_outside_mock_mode(self):
+        args = self.image_args('--maas-tls-self-signed')
+        args.plan, args.yes, args.mode = False, True, 'real'
+        with patch.object(installer, 'preflight'), \
+                patch.object(installer, 'provider_module', return_value=None), \
+                patch.object(installer, 'collect_providers', return_value=[]), \
+                contextlib.redirect_stdout(io.StringIO()):
+            with self.assertRaisesRegex(ValueError, 'only supported with --mode mock'):
+                installer.install(args)
 
     def test_source_checkout_head_must_match_requested_commit(self):
         args = self.image_args('--image-mode', 'source')
