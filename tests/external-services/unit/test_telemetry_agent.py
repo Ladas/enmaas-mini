@@ -3,6 +3,7 @@
 import importlib.util
 from pathlib import Path
 import tempfile
+import shlex
 import unittest
 import yaml
 
@@ -10,6 +11,20 @@ spec=importlib.util.spec_from_file_location('agent',(Path(__file__).resolve().pa
 agent=importlib.util.module_from_spec(spec);spec.loader.exec_module(agent)
 
 class Agent(unittest.TestCase):
+    def test_validation_has_bounded_storage_without_network_or_persistent_mounts(self):
+        script=(Path(__file__).resolve().parents[1]/'install-telemetry-agent').read_text()
+        command=script.split('as_service podman run ',1)[1].split('>/dev/null',1)[0]
+        args=shlex.split(command.replace('\\\n',' '))
+        self.assertIn('--read-only',args)
+        self.assertEqual(args[args.index('--network')+1],'none')
+        self.assertEqual(args[args.index('--cap-drop')+1],'all')
+        self.assertEqual(args[args.index('--security-opt')+1],'no-new-privileges')
+        self.assertNotIn('--volume',args)
+        self.assertNotIn('-v',args)
+        self.assertEqual(args[args.index('--tmpfs')+1],
+                         '/positions:rw,noexec,nosuid,nodev,size=1m,mode=0755')
+        self.assertIn('validate',args)
+
     def test_unique_host_alias_propagates_to_scrapes_and_host_sampler(self):
         for alias in ('gateway-1','gateway-2'):
             with tempfile.TemporaryDirectory() as d:

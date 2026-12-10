@@ -61,6 +61,10 @@ then pass runtime qualification on the intended platform.
 - **Contract tests:** the exact coordinator gateway command must parse against the
   real installer, select its published pins and require private MaaS TLS. RHEL
   issuer proxy units must select the same upstream Praxis image.
+- **Management listings:** setup and cleanup must read every user/budget page.
+  The Python helper normalizes upstream pagination to complete lists and rejects
+  malformed pages, repeated identities or failed page requests. Offset listings
+  are not atomic snapshots; verify the selected identity again before a write.
 - **Telemetry tests:** verify the split metrics port, private receiver binding,
   mTLS configuration and explicit unavailable-tracing status.
 - **Historical local runtime:** the local Podman suite still selects older source
