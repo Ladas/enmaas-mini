@@ -45,7 +45,10 @@ def configuration(address,host_id="gateway"):
             'include_file_path':False,'include_file_name':False,
             'max_log_size':'64KiB','storage':'file_storage/logs',
             'resource':{'service.name':name},
-            'operators':[{'type':'container','id':'container-parser'}]}
+            # Podman paths are not Kubernetes pod paths. Preserve the explicit
+            # service identity without requiring/exporting log.file.path.
+            'operators':[{'type':'container','id':'container-parser',
+                          'add_metadata_from_filepath':False}]}
     config['extensions']={'file_storage/logs':{'directory':'/positions'}}
     config['service']['extensions']=['file_storage/logs']
     config['service']['pipelines']['logs']={

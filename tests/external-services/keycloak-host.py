@@ -64,6 +64,9 @@ bootstrap-admin-password={credentials['bootstrap_admin']}
 ''')
     lab.write(root,'gateway-oidc.json',{'issuer_url':f'https://{issuer}:8443/realms/enmaas-lab',
         'client_id':'enmaas-mini','client_secret':credentials['gateway_oidc'],
+        # The restricted test lab exercises both browser SSO and key-based
+        # bootstrap/benchmark clients. Ordinary OIDC installs remain SSO-only.
+        'key_login_enabled':True,
         'ca_file':'/root/enmaas-inputs/issuer-ca.pem',
         **({'issuer_private_ip':mapping.split(':',1)[1]} if mapping else {})})
     proxy={'admin':{'address':'127.0.0.1:9901'},

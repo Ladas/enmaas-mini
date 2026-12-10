@@ -6,6 +6,18 @@ and explicit SSH host trust. It does not provision infrastructure or qualify
 public access. The [gateway quickstart](../../quickstarts/remote-gateway-pricetag/README.md)
 remains the production installation entry point.
 
+**Testing authentication:** the generated OIDC input explicitly sets
+`key_login_enabled: true`. This enables upstream PriceTag's browser key login
+alongside SSO so the bootstrap and benchmark API clients can authenticate. A key
+session has no Keycloak group claims and does not enforce Keycloak MFA. Keep
+ingress restricted; this is not an SSO-only deployment. Ordinary OIDC inputs
+default to `key_login_enabled: false`. Inference-key authentication is separate
+and remains available with browser key login disabled.
+
+The dashboard personas are **Super admin**, **Alice the team manager** and
+**Bob the team member**. Only Super admin receives the `super_admin` role. Alice
+and Bob have role `user`; Bob's manager relationship grants Alice team scope.
+
 ## Prepare the hosts and trust
 
 - Use three fresh RHEL hosts with distinct public and private IPv4 addresses,

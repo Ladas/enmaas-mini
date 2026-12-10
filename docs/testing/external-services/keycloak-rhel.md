@@ -98,7 +98,7 @@ Inputs for later client installation remain on the issuer:
 
 | Private file under `/root/enmaas-keycloak-inputs/` | Purpose |
 | --- | --- |
-| `gateway-oidc.json` | Gateway client settings; install on the gateway with its trusted issuer CA. |
+| `gateway-oidc.json` | Gateway client settings and explicit testing-only dual-login opt-in (`key_login_enabled: true`); install with the trusted issuer CA. |
 | `identities.json` | Immutable UUIDs to provision in PriceTag; matching email alone is insufficient. |
 | `observability-client-secret` | Separate observability client; access requires `/observability-admin`. |
 | `credentials.json` | Initial test passwords and service secrets; never print the whole file. |
