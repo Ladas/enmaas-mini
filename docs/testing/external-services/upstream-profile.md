@@ -56,6 +56,13 @@ private `127.0.0.1:9902` listener; the relay shares that gateway network namespa
 Remote collector ingestion uses verified mTLS on private addresses. Runtime
 queries must confirm each promised signal before declaring monitoring ready.
 
+RHEL container events reach Loki with their service identity and redacted body.
+The current parser does not extract HTTP status from application message bodies.
+During a measured rate-limit phase, gateway 429 metrics were present but the
+status-filtered Loki query had no matching events. Use metrics for response counts;
+status-based log navigation needs reviewed structured-field extraction or producer
+attributes. Keep original messages, credentials and request bodies excluded.
+
 The RHEL coordinator currently samples **only the gateway host**. It does not
 schedule the local fixture's container or PostgreSQL-engine samplers, nor sample
 the issuer/observability hosts. Those resource panels remain unavailable;
