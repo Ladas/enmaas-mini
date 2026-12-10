@@ -88,26 +88,25 @@ python3 tests/external-services/services.py --config "$LAB_STATE/services.json" 
 ```
 
 The coordinator generates role-specific certificates, installs issuer and
-observability, builds the gateway's pinned OIDC-capable sources, connects
-telemetry, imports admin/Alice/Bob and creates the requested test population
-(1–10,000 users). Alice manages Bob. Population users receive a USD 5 monthly
-allowance and 24-hour inference keys. The three dashboard personas do not receive
-new inference keys through this step. Browser passwords and inference keys are
-different credentials.
+observability, pulls the primary installer's upstream-published application images,
+and enables private MaaS HTTPS. It imports admin/Alice/Bob and creates the requested
+test population (1–10,000 users). Alice manages Bob. Population users receive a
+USD 5 monthly allowance and 24-hour inference keys. The three dashboard personas
+do not receive inference keys through this step. Browser passwords and inference
+keys are separate credentials.
 
-The pinned metering source is
-[2281e1a](https://github.com/Ladas/pricetag-metering/commit/2281e1a84bfc3b998e7db36bc01bae88130bfcdd),
-matching the [OIDC guide](../../quickstarts/remote-gateway-pricetag/external-auth.md).
-The coordinator supplies this exact revision explicitly rather than relying on
-future installer defaults.
+The gateway uses the same Praxis, MaaS and PriceTag digest/revision pairs as
+`scripts/pricetag/install.py`; the Keycloak HTTPS proxy uses that Praxis image too.
+No fork source build or experimental application-image fallback is selected.
+The auxiliary Keycloak, PostgreSQL and observability images remain pinned to their
+upstream publishers in `tests/external-services/images.json`.
 
-For OTLP metrics and traces, the coordinator explicitly selects the pinned
-`quay.io/opendatahub/praxis-experimental` image. The ordinary installer's tenant
-image default is unchanged and currently lacks OTLP export. The offline plan
-shows the selected digest and expected source revision; the installer verifies
-both the image revision label and host architecture before importing it.
-The installer accepts this selection through `--praxis-image` (digest required)
-and `--praxis-revision` (full Git SHA); supply both together in either image mode.
+**Current limitation:** the published Praxis image does not compile its OTLP
+exporter. The plan and access summary report gateway traces as unavailable.
+The relay collects metrics and logs; its private trace receiver alone is not
+evidence of gateway trace production. See [upstream-image qualification](upstream-profile.md)
+for the exact gap, test boundaries and follow-up work. Do not expect trace panels
+to populate until a compatible upstream image is published and qualified.
 
 ## Connect and verify
 

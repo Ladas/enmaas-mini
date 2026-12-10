@@ -35,7 +35,7 @@ class Agent(unittest.TestCase):
             self.assertIn(chr(34)+label+chr(34),statements)
         jobs=config['receivers']['prometheus']['config']['scrape_configs']
         self.assertEqual([j['static_configs'][0]['targets'] for j in jobs],
-                         [['127.0.0.1:9901'],['pricetag-metering:9902']])
+                         [['127.0.0.1:9902'],['pricetag-metering:9902']])
 
     def test_log_access_and_size_are_explicitly_bounded(self):
         config=agent.configuration('10.0.0.20')
@@ -71,6 +71,8 @@ class Agent(unittest.TestCase):
             self.assertIn('User=0:0',unit)
             self.assertNotIn('/var/log/journal',unit)
             self.assertNotIn('privileged',unit.lower())
+            dropin=(root/'gateway-telemetry.conf').read_text()
+            self.assertNotIn('OTEL_EXPORTER_OTLP_ENDPOINT',dropin)
             sampler=(root/'systemd/enmaas-host-metrics.service').read_text()
             self.assertIn('User=praxis-svc',sampler)
             self.assertIn('LoadCredential=client.key:',sampler)

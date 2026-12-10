@@ -41,6 +41,8 @@ class Host(unittest.TestCase):
             self.assertNotIn('PublishPort',units['lab-keycloak-db.container'])
             self.assertIn('PublishPort=127.0.0.1:18443:18443',units['lab-keycloak.container'])
             self.assertIn('PublishPort=8443:8443',units['lab-keycloak-proxy.container'])
+            self.assertIn('Image=quay.io/redhat-et/praxis-ai@sha256:',units['lab-keycloak-proxy.container'])
+            self.assertNotIn('praxis-experimental',units['lab-keycloak-proxy.container'])
             self.assertIn('User=999:999',units['lab-keycloak-db.container'])
             for name,text in units.items():
                 if name.endswith('.container'):
