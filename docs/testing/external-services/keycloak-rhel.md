@@ -9,6 +9,9 @@ administration binds to host loopback; the database has no published port.
 Keep SSH and TCP 8443 restricted to reviewed source addresses. The installer
 changes firewalld, never cloud security groups.
 
+Review the [dedicated RHEL host defaults](three-host-install.md#check-dedicated-rhel-host-defaults)
+before installation; the firewall audit intentionally rejects the default Cockpit allowance.
+
 ## Prepare certificates on the workstation
 
 Use a reviewed checkout and set the three VM addresses. The gateway and
@@ -50,7 +53,7 @@ and the permitted workstation/peer IPv4 CIDRs. Each must be `/24`–`/32`; prefe
 individual `/32` addresses. Set them explicitly in this SSH shell.
 
 ```console
-cd ~/secure-single-server
+cd ~/enmaas-mini
 KEYCLOAK_HOST_IP=YOUR_ISSUER_IP
 GATEWAY_HOST_IP=YOUR_GATEWAY_IP
 OBSERVABILITY_HOST_IP=YOUR_OBSERVABILITY_IP
