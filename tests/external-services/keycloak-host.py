@@ -13,7 +13,10 @@ spec=importlib.util.spec_from_file_location('local_lab',HERE/'realm.py')
 lab=importlib.util.module_from_spec(spec);spec.loader.exec_module(lab)
 spec=importlib.util.spec_from_file_location('issuer_identity',HERE/'issuer-config.py')
 identity=importlib.util.module_from_spec(spec);spec.loader.exec_module(identity)
-PRAXIS=lab.IMAGES['praxis']
+spec=importlib.util.spec_from_file_location('rhel_installer',HERE.parents[1]/'scripts/pricetag/install.py')
+installer=importlib.util.module_from_spec(spec);spec.loader.exec_module(installer)
+# RHEL uses the upstream application image, not the legacy local test fixture.
+PRAXIS=installer.PRAXIS_IMAGE
 
 
 def address(value):
