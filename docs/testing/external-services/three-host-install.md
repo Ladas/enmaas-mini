@@ -21,6 +21,43 @@ remains the production installation entry point.
 - Use a clean, reviewed, published repository commit containing this coordinator.
   Apply fetches that exact commit on each host. No credentials belong in Git.
 
+## Check dedicated RHEL host defaults
+
+On **each fresh host**, using its verified SSH connection, make `/root` private:
+
+```bash
+sudo chmod 700 /root
+```
+
+The certificate-transfer helper requires that private parent. Some RHEL images
+ship `/root` as `0550`; leaving it unchanged stops transfer before any certificate
+is written. This requirement applies to these dedicated testing VMs.
+
+The issuer and observability installers enable firewalld and reject unrelated
+service allowances. Before installation, install/start firewalld on those hosts
+and inspect the active/default zone:
+
+```bash
+sudo dnf install -y firewalld
+sudo systemctl enable --now firewalld
+sudo firewall-cmd --get-active-zones
+sudo firewall-cmd --get-default-zone
+sudo firewall-cmd --list-all
+sudo firewall-cmd --permanent --list-all
+```
+
+If the reviewed zone is `public` and contains the **default Cockpit allowance**,
+remove only that allowance; keep SSH. For a different zone or additional rules,
+review them explicitly rather than resetting the firewall:
+
+```bash
+sudo firewall-cmd --zone=public --remove-service=cockpit
+sudo firewall-cmd --permanent --zone=public --remove-service=cockpit
+```
+
+Do not relax the audit or enable a broad HTTPS rule to make installation pass.
+The installers add only the configured workstation/private-peer allowances.
+
 ## Create the deployment configuration
 
 From the repository checkout on your workstation, set these nonsecret values.
