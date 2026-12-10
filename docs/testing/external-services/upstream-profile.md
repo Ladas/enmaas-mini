@@ -56,6 +56,12 @@ private `127.0.0.1:9902` listener; the relay shares that gateway network namespa
 Remote collector ingestion uses verified mTLS on private addresses. Runtime
 queries must confirm each promised signal before declaring monitoring ready.
 
+The RHEL coordinator currently samples **only the gateway host**. It does not
+schedule the local fixture's container or PostgreSQL-engine samplers, nor sample
+the issuer/observability hosts. Those resource panels remain unavailable;
+PriceTag's database-pool metrics are a different, collected source. Benchmark
+resource files provide separate offline evidence. See [collection coverage](monitoring.md#collection-coverage).
+
 ## Installer, CI and benchmark entry points
 
 | Purpose | Existing entry point | Coverage boundary |
