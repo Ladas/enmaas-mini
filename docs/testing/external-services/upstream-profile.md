@@ -20,6 +20,21 @@ follow the [RHEL installation guide](https://redhat-et.github.io/enmaas-docs/dep
 The gateway/issuer CA is generated separately on the workstation. Keep signing keys
 there, use strict SSH host verification and restrict ingress to approved clients.
 
+## Authentication and persona scope
+
+Upstream PriceTag disables browser key login when OIDC is enabled unless
+`KEY_LOGIN_ENABLED=true`. The restricted testing coordinator explicitly generates
+`key_login_enabled: true` in its OIDC input because its bootstrap and benchmark
+clients use that supported login path. Ordinary installer OIDC inputs remain
+SSO-only by default. This option does not change inference authentication, grant
+roles or provide IdP groups to key-derived sessions. Do not claim MFA enforcement
+for this dual-login test deployment.
+
+Alice's team access comes from Bob's manager relationship, with Alice's role set
+to `user`. The `admin` role grants administrative access and is not the manager
+role. Verify both the allowed team endpoints and denied administrative endpoints
+after bootstrap; successful login alone does not qualify authorization.
+
 ## Missing gateway tracing
 
 The currently pinned [Praxis build](https://github.com/redhat-et/praxis-ai/blob/548f61ccef002f275056982d5104dc161e886210/.github/workflows/publish-quay.yaml)
@@ -67,6 +82,10 @@ then pass runtime qualification on the intended platform.
   are not atomic snapshots; verify the selected identity again before a write.
 - **Telemetry tests:** verify the split metrics port, private receiver binding,
   mTLS configuration and explicit unavailable-tracing status.
+  Podman log parsing disables Kubernetes file-path metadata; files are assigned
+  explicit service names and log bodies remain redacted before export. An isolated
+  RHEL probe confirmed parsing without the missing-path errors produced by the
+  default container parser. Full service-to-Loki delivery is a separate check.
 - **Historical local runtime:** the local Podman suite still selects older source
   and experimental-image pins. Its passing results do not qualify this profile.
   Converge that fixture and its browser/signal assertions with published images.

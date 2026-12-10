@@ -167,6 +167,7 @@ def access_summary(config):
         'credential_notes':[
             'Password/key export commands explicitly print one secret when run. Use a protected pipe or private destination; never a recorded terminal.',
             'Keycloak passwords are browser credentials. MaaS keys are inference/API credentials.',
+            'This test lab explicitly enables browser key login alongside SSO for bootstrap and benchmark clients; it does not enforce browser MFA.',
             'This summary contains no credential values and does not prove the services are installed.'],
         'browser_password_commands':{
             name:instruction('keycloak','python3','tests/external-services/keycloak-password.py','--user',name,'--stdout')

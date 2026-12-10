@@ -61,6 +61,7 @@ class Agent(unittest.TestCase):
             self.assertEqual(settings['max_log_size'],'64KiB')
             self.assertEqual(settings['start_at'],'end')
             self.assertFalse(settings['include_file_path'])
+            self.assertIs(settings['operators'][0]['add_metadata_from_filepath'],False)
             self.assertNotIn('*',settings['include'][0])
         with tempfile.TemporaryDirectory() as d:
             root=Path(d);agent.configure(root,'10.0.0.20')

@@ -18,6 +18,7 @@ class Host(unittest.TestCase):
             oidc=json.loads((root/'gateway-oidc.json').read_text())
             self.assertEqual(oidc['issuer_url'],'https://identity.lab.example.com:8443/realms/enmaas-lab')
             self.assertEqual(oidc['issuer_private_ip'],'10.0.0.10')
+            self.assertIs(oidc['key_login_enabled'],True)
             self.assertIn('hostname=https://identity.lab.example.com:8443', (root/'keycloak.conf').read_text())
             self.assertIn('hostname-admin=https://localhost:18443', (root/'keycloak.conf').read_text())
             realm=json.loads((root/'realm.json').read_text())
