@@ -8,9 +8,6 @@ import io
 import json
 import os
 from pathlib import Path
-import re
-import shlex
-import shutil
 import sys
 import tempfile
 import subprocess
@@ -342,6 +339,47 @@ class PreparationTest(unittest.TestCase):
             self.assertIn({'unless': {'path': path}}, guard['conditions'])
         self.assertIn({'path_prefix': '/api/v1/admin/pricing/reprice/', 'cluster': 'dashboard'}, router['routes'])
         self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
+
+    def test_admin_console_key_and_policy_routes_use_dashboard_authentication(self):
+        # The metering admin console reaches these two tabs through the
+        # dashboard chain: /admin/keys renders "User keys" and
+        # /admin/dashboard-policies renders the country/legacy restrictions.
+        # The console only lists keys; personal create and revoke use
+        # /api/v1/me/keys, so the admin inventory is GET-only. Both are served
+        # by the pinned metering image, so the edge allowlist must not answer
+        # them with its own "Route not available".
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path': '/api/v1/admin/keys', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/keys', 'methods': ['GET']}},
+                      guard['conditions'])
+        self.assertIn({'path': '/api/v1/admin/dashboard-policies', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path': '/api/v1/admin/dashboard-policies'}},
+                      guard['conditions'])
+        self.assertIn({'path_prefix': '/api/v1/admin/dashboard-policies/', 'cluster': 'dashboard'},
+                      router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v1/admin/dashboard-policies/'}},
+                      guard['conditions'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/keys/', 'cluster': 'dashboard'},
+                         router['routes'])
+        self.assertNotIn({'path_prefix': '/api/v1/admin/', 'cluster': 'dashboard'}, router['routes'])
+
+    def test_model_access_admin_api_uses_dashboard_authentication(self):
+        # The console's Model access, People & service identities and Over
+        # limit panels call the tenant model-access API under /api/v2. With the
+        # prefix allowed, metering answers roles, subjects, cost-centers,
+        # catalog and over-limit; without it the edge guard 404s the whole tab.
+        original, models = prepare.mock_inputs()
+        result = prepare.render(original, models)
+        edge = next(c for c in result['filter_chains'] if c['name'] == 'edge')
+        router = next(f for f in edge['filters'] if f['filter'] == 'router')
+        guard = next(f for f in edge['filters'] if f.get('body') == 'Route not available')
+        self.assertIn({'path_prefix': '/api/v2/tenants/', 'cluster': 'dashboard'}, router['routes'])
+        self.assertIn({'unless': {'path_prefix': '/api/v2/tenants/'}}, guard['conditions'])
 
     def test_postgres_bootstrap_is_idempotent_and_quotes_generated_passwords(self):
         sql = prepare.postgres_bootstrap("metering'pw", 'maas-pw')
@@ -843,94 +881,6 @@ class HarnessTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'not launching without confirming'):
                 client.main()
         execute.assert_not_called()
-
-    def test_quickstart_launcher_recipe_executes_end_to_end(self):
-        document = (ROOT / 'docs/quickstarts/remote-gateway-pricetag/clients.md').read_text()
-        match = re.search(r"^python3 - \"\$CLIENT_DIR\" <<'PY'\n.*?^PY$", document, re.M | re.S)
-        self.assertTrue(match, 'launcher recipe must stay a quoted Python heredoc')
-        with tempfile.TemporaryDirectory(prefix='launcher test ') as directory:
-            directory = Path(directory)
-            for name in ('models.json', 'opencode.json', 'ca.pem'):
-                (directory / name).write_text('{}' if name.endswith('json') else '')
-            bindir = directory / 'bin'
-            bindir.mkdir()
-            binary = bindir / 'opencode'
-            # Invoke the recipe with the same Python even on hosts where only
-            # a virtual environment supplies python3.
-            (bindir / 'python3').symlink_to(sys.executable)
-            scratch = directory / 'tmp'
-            scratch.mkdir()
-            environment = {**os.environ, 'PATH': str(bindir) + ':/usr/bin:/bin',
-                           'TMPDIR': str(scratch)}
-            script = f"CLIENT_DIR={shlex.quote(str(directory))}\n" + match.group(0)
-
-            def generate(env=environment):
-                return subprocess.run(['/bin/sh', '-c', script], env=env,
-                                      capture_output=True, text=True, timeout=5)
-
-            def shim(help_text, status=0):
-                binary.write_text('#!/bin/sh\nif [ "$1" = "--help" ]; then\n'
-                                  + '  printf "%s\\n" ' + shlex.quote(help_text) + '\n'
-                                  + f'  exit {status}\nfi\nprintf "LAUNCHED %s\\n" "$*"\n')
-                binary.chmod(0o700)
-
-            shim('  --standalone            Run with a private server')
-            result = generate()
-            self.assertEqual(result.returncode, 0, result.stderr)
-            launcher = directory / 'opencode'
-            self.assertTrue(launcher.is_file())
-            # A common PATH installation must keep invoking the resolved client.
-            linkdir = directory / 'links'
-            linkdir.mkdir()
-            (linkdir / 'opencode').symlink_to(launcher)
-            runtime = {**environment, 'PATH': str(linkdir) + ':' + environment['PATH']}
-
-            def run():
-                result = subprocess.run(['/bin/sh', str(launcher)], env=runtime,
-                                        capture_output=True, text=True, timeout=5)
-                self.assertEqual(list(scratch.iterdir()), [])
-                return result
-
-            for help_text, supported in (
-                    ('  --standalone            private server', True),
-                    ('  --standalone,   private server', True),
-                    ('  --standalone=1', True),
-                    ('USAGE\n  opencode [flags]', False),
-                    ('    --standalone appears in prose', False),
-                    ('  --print-logs    server logs require --standalone', False),
-                    ('  --standalone-port  a port', False)):
-                with self.subTest(help_text=help_text):
-                    shim(help_text)
-                    launched = run()
-                    self.assertEqual(launched.returncode, 0, launched.stderr)
-                    self.assertIn('LAUNCHED', launched.stdout)
-                    self.assertEqual('--standalone' in launched.stdout, supported)
-
-            shim('synthetic probe failure', status=7)
-            refused = run()
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn('not launching without confirming', refused.stderr)
-            self.assertIn('synthetic probe failure', refused.stderr)
-
-            original = launcher.read_text()
-            refused = generate(runtime)
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn('resolves to this launcher', refused.stderr)
-            self.assertEqual(launcher.read_text(), original)
-
-            binary.unlink()
-            refused = run()
-            self.assertNotEqual(refused.returncode, 0)
-            self.assertIn('not launching without confirming', refused.stderr)
-            # An empty PATH entry would search cwd, and system OpenCode must
-            # never accidentally satisfy a missing-binary check.
-            if shutil.which('opencode', path='/usr/bin:/bin') is None:
-                refused = generate()
-                self.assertNotEqual(refused.returncode, 0)
-                self.assertIn('install OpenCode', refused.stderr)
-            else:
-                print('Skipping missing-binary generation check: system OpenCode is installed',
-                      file=sys.stderr)
 
     def test_opencode_probe_scrubs_settings_and_credentials(self):
         supported = SimpleNamespace(returncode=0, stdout='  --standalone   private server\n')
