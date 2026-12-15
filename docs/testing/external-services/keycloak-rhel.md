@@ -53,7 +53,7 @@ and the permitted workstation/peer IPv4 CIDRs. Each must be `/24`–`/32`; prefe
 individual `/32` addresses. Set them explicitly in this SSH shell.
 
 ```console
-cd ~/enmaas-mini
+cd ~/secure-single-server
 KEYCLOAK_HOST_IP=YOUR_ISSUER_IP
 GATEWAY_HOST_IP=YOUR_GATEWAY_IP
 OBSERVABILITY_HOST_IP=YOUR_OBSERVABILITY_IP

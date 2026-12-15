@@ -38,7 +38,8 @@ def current_metrics(rows,service):
 
 
 def relay_configuration(service):
-    config=agent.configuration('10.0.0.20')
+    # This local fixture still pins the legacy experimental image.
+    config=agent.configuration('10.0.0.20',metrics_address='127.0.0.1:9901')
     # Fixture peers share a trusted namespace. Stamp every scraper for this
     # run, including Praxis (the Metering scraper does not emit its counters).
     # Use the permitted replica label; arbitrary attributes are stripped by
@@ -47,8 +48,6 @@ def relay_configuration(service):
     scrapes=config['receivers']['prometheus']['config']['scrape_configs']
     for scrape in scrapes:
         target=scrape['static_configs'][0]
-        # This local fixture still pins the legacy experimental image.
-        if scrape['job_name']=='praxis':target['targets']=['127.0.0.1:9901']
         if scrape['job_name']=='pricetag-metering':target['targets']=['127.0.0.1:9908']
         target.setdefault('labels',{})['replica']=service
     config['service']['telemetry']={'metrics':{'level':'none'}}

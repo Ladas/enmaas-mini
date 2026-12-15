@@ -1,16 +1,47 @@
 #!/usr/bin/env python3
 """The gateway agent must not expose receivers or send telemetry without TLS."""
 import importlib.util
+import json
 from pathlib import Path
 import tempfile
 import shlex
 import unittest
+from unittest.mock import patch
 import yaml
 
 spec=importlib.util.spec_from_file_location('agent',(Path(__file__).resolve().parents[1] / 'telemetry-agent.py'))
 agent=importlib.util.module_from_spec(spec);spec.loader.exec_module(agent)
 
 class Agent(unittest.TestCase):
+    def test_installed_gateway_selects_its_metrics_listener(self):
+        # prepare.py selects this admin setting from image provenance, including
+        # digest-pinned overrides. Legacy experimental images omit it.
+        for admin, expected in (({'metrics_address':'127.0.0.1:9902'},'127.0.0.1:9902'),
+                                ({},'127.0.0.1:9901')):
+            with self.subTest(admin=admin), tempfile.TemporaryDirectory() as d:
+                root=Path(d);(root/'gateway').mkdir()
+                (root/'gateway/gateway.json').write_text(json.dumps({'admin':admin}))
+                output=root/'relay'
+                argv=['telemetry-agent.py','--observability-private-ip','10.0.0.20',
+                      '--gateway-directory',str(root),'--output',str(output)]
+                with patch('sys.argv',argv):agent.main()
+                jobs=yaml.safe_load((output/'collector.yaml').read_text())['receivers']['prometheus']['config']['scrape_configs']
+                self.assertEqual(jobs[0]['static_configs'][0]['targets'],[expected])
+                self.assertEqual(jobs[1]['static_configs'][0]['targets'],['pricetag-metering:9902'])
+
+    def test_invalid_installed_gateway_creates_no_relay_inputs(self):
+        for config in (None,'not-json','[]','{"admin":null}',
+                       '{"admin":{"metrics_address":"0.0.0.0:9902"}}',
+                       '{"admin":{"metrics_address":"169.254.169.254:80"}}'):
+            with self.subTest(config=config), tempfile.TemporaryDirectory() as d:
+                root=Path(d);(root/'gateway').mkdir()
+                if config is not None:(root/'gateway/gateway.json').write_text(config)
+                output=root/'relay'
+                with patch('sys.argv',['telemetry-agent.py','--observability-private-ip','10.0.0.20',
+                                      '--gateway-directory',str(root),'--output',str(output)]):
+                    with self.assertRaises((ValueError,OSError)):agent.main()
+                self.assertFalse(output.exists())
+
     def test_validation_has_bounded_storage_without_network_or_persistent_mounts(self):
         script=(Path(__file__).resolve().parents[1]/'install-telemetry-agent').read_text()
         command=script.split('as_service podman run ',1)[1].split('>/dev/null',1)[0]
